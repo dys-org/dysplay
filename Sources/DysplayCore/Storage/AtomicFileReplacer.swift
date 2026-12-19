@@ -30,7 +30,8 @@ public struct AtomicFileReplacer: Sendable {
         let current = try Self.projectOntoCurrentVideo(originalTimeline: edits, after: recording.editState)
         let edit = try await CompositionBuilder.build(asset: source, edits: current)
         return try await stage(
-            recording: recording, edits: edits, text: text, disposition: disposition, expectAudio: edit.hasAudio
+            recording: recording, edits: edits, expectedDurationMs: edit.expectedDurationMs,
+            text: text, disposition: disposition, expectAudio: edit.hasAudio
         ) { url in
             try await VideoExporter.export(edit, to: url, preset: recording.preset, mode: mode)
         }
@@ -49,7 +50,8 @@ public struct AtomicFileReplacer: Sendable {
     }
 
     func stage(
-        recording: RecordingRecord, edits: EditState, text: SiblingTextPayload?, disposition: Disposition,
+        recording: RecordingRecord, edits: EditState, expectedDurationMs: Int64? = nil,
+        text: SiblingTextPayload?, disposition: Disposition,
         expectAudio: Bool, exportVideo: (URL) async throws -> Void
     ) async throws -> RecordingRecord {
         let manager = FileManager.default
@@ -59,9 +61,10 @@ public struct AtomicFileReplacer: Sendable {
         )
         defer { try? manager.removeItem(at: directory) }
         let staged = OutputPaths(directory: directory, baseName: "Export")
+        let targetDurationMs = expectedDurationMs ?? edits.editedDurationMs
         try await exportVideo(staged.videoURL)
         try await VideoExporter.validateExportedVideo(
-            at: staged.videoURL, expectedDurationMs: edits.editedDurationMs, expectAudio: expectAudio
+            at: staged.videoURL, expectedDurationMs: targetDurationMs, expectAudio: expectAudio
         )
         if let text {
             try Data(text.plainText.utf8).write(to: staged.transcriptTextURL)

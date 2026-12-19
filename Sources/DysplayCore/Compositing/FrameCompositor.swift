@@ -61,22 +61,25 @@ public final class FrameCompositor: @unchecked Sendable {
         if geometry.isVisible, let webcam {
             let rect = OverlayCoordinateMapper.coreImageRect(for: geometry, in: content)
             let camera = CIImage(cvPixelBuffer: webcam)
-            let scale = rect.width / min(camera.extent.width, camera.extent.height)
-            let transform = CGAffineTransform(translationX: rect.midX, y: rect.midY)
-                .scaledBy(x: geometry.isRecordingMirrored ? -scale : scale, y: scale)
-                .translatedBy(x: -camera.extent.midX, y: -camera.extent.midY)
+            let minCameraSide = min(camera.extent.width, camera.extent.height)
+            if minCameraSide > 0, rect.width > 0 {
+                let scale = rect.width / minCameraSide
+                let transform = CGAffineTransform(translationX: rect.midX, y: rect.midY)
+                    .scaledBy(x: geometry.isRecordingMirrored ? -scale : scale, y: scale)
+                    .translatedBy(x: -camera.extent.midX, y: -camera.extent.midY)
 
-            let mask = CIFilter.radialGradient()
-            mask.center = CGPoint(x: rect.midX, y: rect.midY)
-            mask.radius0 = max(0, Float(rect.width / 2) - 1)
-            mask.radius1 = Float(rect.width / 2)
-            mask.color0 = .white
-            mask.color1 = .clear
-            guard let alpha = mask.outputImage else { throw Failure.maskCreation }
-            let bubble = camera.clampedToExtent().transformed(by: transform)
-                .applyingFilter("CISourceInCompositing", parameters: [kCIInputBackgroundImageKey: alpha])
-                .cropped(to: rect)
-            image = bubble.composited(over: image)
+                let mask = CIFilter.radialGradient()
+                mask.center = CGPoint(x: rect.midX, y: rect.midY)
+                mask.radius0 = max(0, Float(rect.width / 2) - 1)
+                mask.radius1 = Float(rect.width / 2)
+                mask.color0 = .white
+                mask.color1 = .clear
+                guard let alpha = mask.outputImage else { throw Failure.maskCreation }
+                let bubble = camera.clampedToExtent().transformed(by: transform)
+                    .applyingFilter("CISourceInCompositing", parameters: [kCIInputBackgroundImageKey: alpha])
+                    .cropped(to: rect)
+                image = bubble.composited(over: image)
+            }
         }
 
         var buffer: CVPixelBuffer?

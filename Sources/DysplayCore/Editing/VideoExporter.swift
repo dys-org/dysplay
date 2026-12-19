@@ -79,11 +79,16 @@ public enum VideoExporter {
                 if FileManager.default.fileExists(atPath: url.path) { throw error }
             }
         }
-        try await reencode(asset, audio: audio, duration: edit.expectedDuration, to: url, preset: preset)
-        try await validateExportedVideo(
-            at: url, expectedDurationMs: edit.expectedDurationMs, expectAudio: edit.hasAudio, toleranceMs: 100
-        )
-        return .compatibilityReencode
+        do {
+            try await reencode(asset, audio: audio, duration: edit.expectedDuration, to: url, preset: preset)
+            try await validateExportedVideo(
+                at: url, expectedDurationMs: edit.expectedDurationMs, expectAudio: edit.hasAudio, toleranceMs: 100
+            )
+            return .compatibilityReencode
+        } catch {
+            try? FileManager.default.removeItem(at: url)
+            throw error
+        }
     }
 
     private static func reencode(
@@ -100,24 +105,10 @@ public enum VideoExporter {
         let videoOutput = AVAssetReaderTrackOutput(track: video, outputSettings: [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
         ])
-        let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: [
-            AVVideoCodecKey: preset.videoCodecType,
-            AVVideoWidthKey: dimensions.width,
-            AVVideoHeightKey: dimensions.height,
-            AVVideoEncoderSpecificationKey: [kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder as String: true],
-            AVVideoColorPropertiesKey: [
-                AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
-                AVVideoTransferFunctionKey: AVVideoTransferFunction_IEC_sRGB,
-                AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
-            ],
-            AVVideoCompressionPropertiesKey: [
-                AVVideoAverageBitRateKey: preset.targetBitRate(width: dimensions.width, height: dimensions.height),
-                AVVideoMaxKeyFrameIntervalKey: preset.keyFrameIntervalFrames,
-                AVVideoMaxKeyFrameIntervalDurationKey: preset.keyFrameIntervalSeconds,
-                AVVideoAllowFrameReorderingKey: preset.allowFrameReordering,
-                AVVideoExpectedSourceFrameRateKey: preset.frameRate,
-            ],
-        ])
+        guard let videoSettings = selectVideoSettings(writer: writer, dimensions: dimensions, preset: preset) else {
+            throw MP4WriterError.unsupportedVideoSettings
+        }
+        let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
         videoInput.transform = try await video.load(.preferredTransform)
         let videoPipe = try Pipe.connect(reader, videoOutput, writer, videoInput)
         var audioPipe: Pipe?
@@ -127,12 +118,16 @@ public enum VideoExporter {
                 AVSampleRateKey: preset.audioSampleRate,
                 AVNumberOfChannelsKey: preset.audioChannelCount,
             ])
-            let input = AVAssetWriterInput(mediaType: .audio, outputSettings: [
+            let audioSettings: [String: Any] = [
                 AVFormatIDKey: kAudioFormatMPEG4AAC,
                 AVSampleRateKey: preset.audioSampleRate,
                 AVNumberOfChannelsKey: preset.audioChannelCount,
                 AVEncoderBitRateKey: preset.audioBitRate,
-            ])
+            ]
+            guard writer.canApply(outputSettings: audioSettings, forMediaType: .audio) else {
+                throw MP4WriterError.unsupportedAudioSettings
+            }
+            let input = AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings)
             audioPipe = try Pipe.connect(reader, output, writer, input)
         }
         try reader.start()
@@ -143,6 +138,9 @@ public enum VideoExporter {
             try await videoPipe.transfer()
             try await sound
             try Task.checkCancellation()
+            if reader.status == .failed {
+                throw VideoExportError.encodingFailed(reader.error?.localizedDescription ?? "Reader failed.")
+            }
             writer.endSession(atSourceTime: duration)
             await writer.finishWriting()
             guard writer.status == .completed else {
@@ -153,6 +151,51 @@ public enum VideoExporter {
             writer.cancelWriting()
             throw error
         }
+    }
+
+    private static func selectVideoSettings(
+        writer: AVAssetWriter, dimensions: EncodedDimensions, preset: QualityPreset
+    ) -> [String: Any]? {
+        let colorProperties: [String: Any] = [
+            AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
+            AVVideoTransferFunctionKey: AVVideoTransferFunction_IEC_sRGB,
+            AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
+        ]
+        let bitRate = preset.targetBitRate(width: dimensions.width, height: dimensions.height)
+        var fullCompression: [String: Any] = [
+            AVVideoAverageBitRateKey: bitRate,
+            AVVideoMaxKeyFrameIntervalKey: preset.keyFrameIntervalFrames,
+            AVVideoMaxKeyFrameIntervalDurationKey: preset.keyFrameIntervalSeconds,
+            AVVideoAllowFrameReorderingKey: preset.allowFrameReordering,
+            AVVideoExpectedSourceFrameRateKey: preset.frameRate,
+        ]
+        switch preset {
+        case .standard:
+            fullCompression[AVVideoProfileLevelKey] = AVVideoProfileLevelH264HighAutoLevel
+        case .compact:
+            fullCompression[AVVideoProfileLevelKey] = kVTProfileLevel_HEVC_Main_AutoLevel as String
+        }
+        let primary: [String: Any] = [
+            AVVideoCodecKey: preset.videoCodecType,
+            AVVideoWidthKey: dimensions.width,
+            AVVideoHeightKey: dimensions.height,
+            AVVideoEncoderSpecificationKey: [kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder as String: true],
+            AVVideoColorPropertiesKey: colorProperties,
+            AVVideoCompressionPropertiesKey: fullCompression,
+        ]
+        if writer.canApply(outputSettings: primary, forMediaType: .video) { return primary }
+        let fallback: [String: Any] = [
+            AVVideoCodecKey: preset.videoCodecType,
+            AVVideoWidthKey: dimensions.width,
+            AVVideoHeightKey: dimensions.height,
+            AVVideoColorPropertiesKey: colorProperties,
+            AVVideoCompressionPropertiesKey: [
+                AVVideoAverageBitRateKey: bitRate,
+                AVVideoMaxKeyFrameIntervalKey: preset.keyFrameIntervalFrames,
+                AVVideoAllowFrameReorderingKey: preset.allowFrameReordering,
+            ],
+        ]
+        return writer.canApply(outputSettings: fallback, forMediaType: .video) ? fallback : nil
     }
 
     private struct Pipe {
