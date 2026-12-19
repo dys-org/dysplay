@@ -135,6 +135,26 @@ public struct EditState: Equatable, Hashable, Codable, Sendable {
         return nil
     }
 
+    public func mapSubEditToOriginal(_ subEdit: EditState) -> EditState {
+        guard hasEdits else { return subEdit }
+        var mapped: [KeptRange] = []
+        var cursor: Int64 = 0
+        for kept in keptRanges {
+            let sliceEnd = cursor + kept.durationMs
+            for sub in subEdit.keptRanges {
+                let overlapStart = max(cursor, sub.startMs)
+                let overlapEnd = min(sliceEnd, sub.endMs)
+                if overlapEnd > overlapStart {
+                    let origStart = kept.startMs + (overlapStart - cursor)
+                    let origEnd = kept.startMs + (overlapEnd - cursor)
+                    mapped.append(KeptRange(startMs: origStart, endMs: origEnd))
+                }
+            }
+            cursor = sliceEnd
+        }
+        return EditState(originalDurationMs: originalDurationMs, keptRanges: mapped)
+    }
+
     public static func normalize(_ ranges: [KeptRange], maxDurationMs: Int64) -> [KeptRange] {
         let limit = max(0, maxDurationMs)
         guard limit > 0 else { return [] }

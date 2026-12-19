@@ -37,15 +37,16 @@ public struct EncodedDimensions: Equatable, Hashable, Sendable {
     public static func resolved(
         sourceWidth: Int,
         sourceHeight: Int,
-        preset: QualityPreset
+        preset: QualityPreset,
+        resolution: OutputResolution = .native
     ) throws -> EncodedDimensions {
         guard sourceWidth >= 2, sourceHeight >= 2 else {
             throw MP4WriterError.invalidDimensions(width: sourceWidth, height: sourceHeight)
         }
 
-        let maxWidth: Double
-        let maxHeight: Double
-        let maxPixels: Double
+        var maxWidth: Double
+        var maxHeight: Double
+        var maxPixels: Double
         switch preset {
         case .standard:
             maxWidth = 4096
@@ -55,6 +56,12 @@ public struct EncodedDimensions: Equatable, Hashable, Sendable {
             maxWidth = 8192
             maxHeight = 4320
             maxPixels = 8192 * 4320
+        }
+
+        if let cap = resolution.maxBounds {
+            maxWidth = min(maxWidth, cap.width)
+            maxHeight = min(maxHeight, cap.height)
+            maxPixels = min(maxPixels, cap.width * cap.height)
         }
 
         let w = Double(sourceWidth)

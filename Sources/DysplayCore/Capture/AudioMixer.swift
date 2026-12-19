@@ -5,6 +5,7 @@ import Foundation
 public final class AudioMixer: @unchecked Sendable {
     public typealias MixedSampleHandler = @Sendable (CMSampleBuffer) -> Void
     public typealias MicPCMHandler = @Sendable (AVAudioPCMBuffer) -> Void
+    public typealias MicLevelHandler = @Sendable (Float) -> Void
 
     private static let sampleRate: Double = 48_000
     private static let channelCount: AVAudioChannelCount = 2
@@ -18,6 +19,7 @@ public final class AudioMixer: @unchecked Sendable {
     private let includesSystemAudio: Bool
     private let onMixedAudio: MixedSampleHandler
     private let onMicPCM: MicPCMHandler?
+    private let onMicLevel: MicLevelHandler?
 
     private let canonicalFormat: AVAudioFormat
     private let formatDescription: CMAudioFormatDescription
@@ -43,12 +45,14 @@ public final class AudioMixer: @unchecked Sendable {
         origin: CMTime,
         includesSystemAudio: Bool,
         onMixedAudio: @escaping MixedSampleHandler,
-        onMicPCM: MicPCMHandler? = nil
+        onMicPCM: MicPCMHandler? = nil,
+        onMicLevel: MicLevelHandler? = nil
     ) throws {
         self.origin = origin
         self.includesSystemAudio = includesSystemAudio
         self.onMixedAudio = onMixedAudio
         self.onMicPCM = onMicPCM
+        self.onMicLevel = onMicLevel
 
         guard let canonicalFormat = AVAudioFormat(
             commonFormat: .pcmFormatFloat32,
@@ -215,6 +219,7 @@ public final class AudioMixer: @unchecked Sendable {
         let micLeftOut = micBuffer?.floatChannelData?[0]
         let micRightOut = micBuffer?.floatChannelData?[1]
 
+        var micSumSquares: Float = 0
         for i in 0..<frameCount {
             let slot = Int((emittedFrames + Int64(i)) % Int64(Self.ringCapacityFrames))
             let micL = micRingLeft[slot]
@@ -224,6 +229,10 @@ public final class AudioMixer: @unchecked Sendable {
 
             micLeftOut?[i] = micL
             micRightOut?[i] = micR
+            if onMicLevel != nil {
+                let mono = 0.5 * (micL + micR)
+                micSumSquares += mono * mono
+            }
 
             var outL = micL
             var outR = micR
@@ -240,6 +249,13 @@ public final class AudioMixer: @unchecked Sendable {
 
         let pts = CMTimeAdd(origin, CMTime(value: emittedFrames, timescale: CMTimeScale(Self.sampleRate)))
         emittedFrames += Int64(frameCount)
+
+        if let onMicLevel, frameCount > 0 {
+            let rms = sqrt(micSumSquares / Float(frameCount))
+            let db = 20 * log10(max(rms, 1e-5))
+            let normalized = max(0, min(1, (db + 54) / 48))
+            onMicLevel(normalized)
+        }
 
         if let micBuffer, let onMicPCM {
             onMicPCM(micBuffer)

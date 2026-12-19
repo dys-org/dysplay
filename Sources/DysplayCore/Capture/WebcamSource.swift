@@ -2,10 +2,21 @@ import AVFoundation
 import os
 
 public final class WebcamSource: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {
-    public enum Failure: Error {
+    public enum Failure: Error, LocalizedError, Sendable {
         case noCamera
         case unsupportedConfiguration
         case failedToStart
+
+        public var errorDescription: String? {
+            switch self {
+            case .noCamera:
+                "No camera is connected. Connect a camera or enable Continuity Camera to use the webcam overlay."
+            case .unsupportedConfiguration:
+                "The selected camera could not be configured for capture."
+            case .failedToStart:
+                "The selected camera failed to start."
+            }
+        }
     }
 
     public static var devices: [AVCaptureDevice] {

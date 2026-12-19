@@ -4,6 +4,7 @@ import Foundation
 public struct SelectedCaptureTarget: @unchecked Sendable {
     public let filter: SCContentFilter
     public let targetKind: CaptureTargetKind
+    public let contentRect: CGRect
     public let pixelWidth: Int
     public let pixelHeight: Int
     public let summary: String
@@ -11,6 +12,7 @@ public struct SelectedCaptureTarget: @unchecked Sendable {
     public init(filter: SCContentFilter) {
         self.filter = filter
         let rect = filter.contentRect
+        self.contentRect = rect
         let scale = max(1.0, CGFloat(filter.pointPixelScale))
         self.pixelWidth = max(2, Int((rect.width * scale).rounded()))
         self.pixelHeight = max(2, Int((rect.height * scale).rounded()))

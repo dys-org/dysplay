@@ -1,6 +1,31 @@
 import AVFoundation
 import Foundation
 
+public enum OutputResolution: String, Codable, CaseIterable, Sendable, Identifiable {
+    case native
+    case p1080
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .native:
+            "Native"
+        case .p1080:
+            "1080p"
+        }
+    }
+
+    public var maxBounds: (width: Double, height: Double)? {
+        switch self {
+        case .native:
+            nil
+        case .p1080:
+            (1920, 1080)
+        }
+    }
+}
+
 public enum QualityPreset: String, Codable, CaseIterable, Sendable, Identifiable {
     case standard
     case compact

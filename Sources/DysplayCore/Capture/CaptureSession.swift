@@ -9,32 +9,41 @@ public struct CaptureConfiguration: @unchecked Sendable {
     public let outputDirectory: URL
     public let baseName: String
     public let preset: QualityPreset
+    public let resolution: OutputResolution
     public let microphoneDeviceID: String?
     public let includesSystemAudio: Bool
     public let locale: Locale
     public let store: AppSupportStore
-    public let frameProcessor: (@Sendable (CVPixelBuffer, CMTime) -> CVPixelBuffer)?
+    public let overlayGeometry: OverlayGeometry?
+    public let frameProcessorFactory: (@Sendable (EncodedDimensions) throws -> (@Sendable (CVPixelBuffer, CMTime) -> CVPixelBuffer))?
+    public let onMicLevel: AudioMixer.MicLevelHandler?
 
     public init(
         target: SelectedCaptureTarget,
         outputDirectory: URL,
         baseName: String = OutputPaths.defaultBaseName(),
         preset: QualityPreset = .standard,
+        resolution: OutputResolution = .native,
         microphoneDeviceID: String? = nil,
         includesSystemAudio: Bool = false,
         locale: Locale = .current,
         store: AppSupportStore = AppSupportStore(),
-        frameProcessor: (@Sendable (CVPixelBuffer, CMTime) -> CVPixelBuffer)? = nil
+        overlayGeometry: OverlayGeometry? = nil,
+        frameProcessorFactory: (@Sendable (EncodedDimensions) throws -> (@Sendable (CVPixelBuffer, CMTime) -> CVPixelBuffer))? = nil,
+        onMicLevel: AudioMixer.MicLevelHandler? = nil
     ) {
         self.target = target
         self.outputDirectory = outputDirectory
         self.baseName = baseName
         self.preset = preset
+        self.resolution = resolution
         self.microphoneDeviceID = microphoneDeviceID
         self.includesSystemAudio = includesSystemAudio
         self.locale = locale
         self.store = store
-        self.frameProcessor = frameProcessor
+        self.overlayGeometry = overlayGeometry
+        self.frameProcessorFactory = frameProcessorFactory
+        self.onMicLevel = onMicLevel
     }
 }
 
@@ -110,7 +119,8 @@ public final class CaptureSession: @unchecked Sendable {
             let dims = try EncodedDimensions.resolved(
                 sourceWidth: configuration.target.pixelWidth,
                 sourceHeight: configuration.target.pixelHeight,
-                preset: configuration.preset
+                preset: configuration.preset,
+                resolution: configuration.resolution
             )
 
             let liveTranscriber = LiveTranscriber(locale: configuration.locale)
@@ -200,7 +210,7 @@ public final class CaptureSession: @unchecked Sendable {
                 origin: startOrigin
             )
 
-            let frameProcessor = configuration.frameProcessor
+            let frameProcessor = try configuration.frameProcessorFactory?(dims)
             let cfrPacer = try CFRPacer(
                 dimensions: dims,
                 frameRate: configuration.preset.frameRate,
@@ -223,7 +233,8 @@ public final class CaptureSession: @unchecked Sendable {
                 onMixedAudio: { sampleBuffer in
                     mp4Writer.appendAudio(sampleBuffer)
                 },
-                onMicPCM: micHandler
+                onMicPCM: micHandler,
+                onMicLevel: configuration.onMicLevel
             )
 
             proxy.setAudioHandlers(
@@ -338,7 +349,8 @@ public final class CaptureSession: @unchecked Sendable {
             preset: configuration.preset,
             captureTarget: configuration.target.targetKind,
             includesSystemAudio: configuration.includesSystemAudio,
-            includesWebcam: configuration.frameProcessor != nil
+            includesWebcam: configuration.frameProcessorFactory != nil,
+            overlayGeometry: configuration.overlayGeometry
         )
 
         try configuration.store.saveRecord(record)

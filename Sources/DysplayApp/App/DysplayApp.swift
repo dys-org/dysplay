@@ -8,14 +8,33 @@ struct DysplayApp: App {
     @State private var controller = RecordingController()
 
     var body: some Scene {
-        WindowGroup("Dysplay") {
-            RecordingHarnessView(controller: controller)
-                .frame(minWidth: 540, minHeight: 440)
+        WindowGroup("Dysplay", id: "main") {
+            MainShellView(controller: controller)
+                .frame(minWidth: 880, minHeight: 600)
                 .onAppear {
                     appDelegate.controller = controller
                 }
         }
+        .defaultSize(width: 1060, height: 720)
         .windowResizability(.contentMinSize)
+
+        MenuBarExtra {
+            MenuBarContentView(controller: controller)
+        } label: {
+            if controller.isRecording {
+                HStack(spacing: 4) {
+                    Image(systemName: "record.circle.fill")
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(.red, .primary)
+                    Text(TimeFormatting.clock(controller.elapsedSeconds))
+                        .monospacedDigit()
+                }
+            } else if controller.phase == .finalizing {
+                Label("Finalizing…", systemImage: "ellipsis.circle")
+            } else {
+                Image(systemName: "record.circle")
+            }
+        }
     }
 }
 
@@ -29,163 +48,75 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        true
+        false
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let controller, controller.isRecording else {
+        guard let controller else {
             return .terminateNow
         }
         Task { @MainActor in
-            await controller.stopRecordingAndWait()
+            await controller.shutdown()
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
     }
 }
 
-private struct RecordingHarnessView: View {
+private struct MainShellView: View {
     @Bindable var controller: RecordingController
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Dysplay")
-                        .font(.title.bold())
-                    Text("Phase 1 Recording Spine")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                if controller.isRecording {
-                    HStack(spacing: 8) {
-                        Circle()
-                            .fill(.red)
-                            .frame(width: 10, height: 10)
-                        Text(formatDuration(controller.elapsedSeconds))
-                            .font(.title3.monospacedDigit())
-                    }
-                }
+        NavigationSplitView {
+            RecordingsSidebarView(controller: controller)
+        } detail: {
+            if let record = controller.selectedRecording {
+                EditorView(record: record, controller: controller)
+            } else {
+                StudioView(controller: controller)
             }
-
-            Form {
-                LabeledContent("Capture Source") {
-                    HStack {
-                        Text(controller.selectedTarget?.summary ?? "None selected")
-                            .foregroundStyle(controller.selectedTarget == nil ? .secondary : .primary)
-                        Spacer()
-                        Button("Pick Screen or Window…") {
-                            controller.pickCaptureTarget()
-                        }
-                        .disabled(controller.phase != .idle)
-                    }
-                }
-
-                Picker("Microphone", selection: $controller.selectedMicrophoneID) {
-                    Text("System Default").tag(String?.none)
-                    ForEach(controller.availableMicrophones) { mic in
-                        Text(mic.name).tag(Optional(mic.id))
-                    }
-                }
-                .disabled(controller.phase != .idle)
-
-                Toggle("Include System Audio", isOn: $controller.includesSystemAudio)
-                    .disabled(controller.phase != .idle)
-
-                Picker("Quality Preset", selection: $controller.selectedPreset) {
-                    ForEach(QualityPreset.allCases) { preset in
-                        Text(preset.displayName).tag(preset)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .disabled(controller.phase != .idle)
-
-                LabeledContent("Output Folder") {
-                    HStack {
-                        Text(controller.outputDirectory.path)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Button("Choose…") {
-                            controller.chooseOutputFolder()
-                        }
-                        .disabled(controller.phase != .idle)
-                    }
-                }
-            }
-            .formStyle(.grouped)
-
-            HStack(spacing: 12) {
-                if controller.isRecording {
-                    Button(role: .destructive) {
-                        controller.stopRecording()
-                    } label: {
-                        Label("Stop Recording", systemImage: "stop.circle.fill")
-                    }
-                    .controlSize(.large)
-                } else {
-                    Button {
-                        controller.startRecording()
-                    } label: {
-                        Label(
-                            controller.phase == .preparing ? "Starting…" : "Start Recording",
-                            systemImage: "record.circle"
-                        )
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-                    .disabled(!controller.canStart)
-                }
-
-                if controller.lastResult != nil {
-                    Button("Reveal in Finder") {
-                        controller.revealLastRecordingInFinder()
-                    }
-                }
-            }
-
-            if let status = controller.statusMessage {
-                Text(status)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
-
-            if let error = controller.errorMessage {
-                Text(error)
-                    .font(.callout)
-                    .foregroundStyle(.red)
-            }
-
-            if let result = controller.lastResult {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Last Recording")
-                        .font(.headline)
-                    Text("Video: \(result.record.outputPaths.videoURL.lastPathComponent) (\(result.record.width)×\(result.record.height), \(result.writerStats.videoFramesWritten) frames)")
-                        .font(.caption)
-                    Text("Transcript: \(result.transcript.plainText.isEmpty ? "(empty)" : result.transcript.plainText)")
-                        .font(.caption)
-                        .lineLimit(3)
-                        .foregroundStyle(.secondary)
-                }
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 8))
-            }
-
-            Spacer()
-        }
-        .padding(20)
-        .onAppear {
-            controller.refreshDevices()
         }
     }
+}
 
-    private func formatDuration(_ seconds: TimeInterval) -> String {
-        let total = max(0, Int(seconds))
-        let minutes = total / 60
-        let secs = total % 60
-        return String(format: "%02d:%02d", minutes, secs)
+private struct MenuBarContentView: View {
+    @Bindable var controller: RecordingController
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        if controller.isRecording {
+            Text("Recording · \(TimeFormatting.clock(controller.elapsedSeconds))")
+                .font(.caption.monospacedDigit())
+            Button("Stop Recording") {
+                controller.stopRecording()
+            }
+            .keyboardShortcut(".", modifiers: .command)
+        } else if controller.phase == .finalizing {
+            Text("Finalizing video and transcript…")
+        } else {
+            if controller.canStart {
+                Button("Start Recording") {
+                    controller.startRecording()
+                }
+            } else {
+                Text("Select a screen or window in Dysplay")
+            }
+        }
+
+        Divider()
+
+        Button("Show Dysplay") {
+            NSApp.activate(ignoringOtherApps: true)
+            if let window = NSApp.windows.first(where: { $0.canBecomeMain }) {
+                window.makeKeyAndOrderFront(nil)
+            } else {
+                openWindow(id: "main")
+            }
+        }
+
+        Button("Quit Dysplay") {
+            NSApp.terminate(nil)
+        }
+        .keyboardShortcut("q", modifiers: .command)
     }
 }
