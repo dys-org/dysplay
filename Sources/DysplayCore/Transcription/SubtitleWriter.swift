@@ -16,7 +16,9 @@ public struct SubtitleCue: Equatable, Hashable, Sendable {
 
 public enum SubtitleWriter {
     public static func formatPlainText(_ document: TranscriptDocument) -> String {
-        document.plainText
+        let usesSegments = !document.segments.isEmpty
+        let texts = usesSegments ? document.segments.map(\.text) : document.words.map(\.text)
+        return texts.map(cleanText).filter { !$0.isEmpty }.joined(separator: usesSegments ? "\n" : " ")
     }
 
     public static func buildCues(
@@ -26,46 +28,34 @@ public enum SubtitleWriter {
         pauseBreakMs: Int64 = 700,
         minDurationMs: Int64 = 800
     ) -> [SubtitleCue] {
-        let nonEmptyWords = document.words.filter {
-            !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        buildCues(
+            from: document, cutBoundariesMs: [], maxCharacters: maxCharacters,
+            maxDurationMs: maxDurationMs, pauseBreakMs: pauseBreakMs, minDurationMs: minDurationMs
+        )
+    }
+
+    public static func buildCues(
+        from document: TranscriptDocument,
+        cutBoundariesMs: [Int64],
+        maxCharacters: Int = 42,
+        maxDurationMs: Int64 = 3_500,
+        pauseBreakMs: Int64 = 700,
+        minDurationMs: Int64 = 800
+    ) -> [SubtitleCue] {
+        let durationMs = document.originalDurationMs
+        guard durationMs > 0 else { return [] }
+        let cuts = Set(cutBoundariesMs.filter { $0 > 0 && $0 < durationMs }).sorted()
+        let words = document.words.compactMap {
+            cueSpan($0.text, startMs: $0.startMs, endMs: $0.endMs, durationMs: durationMs)
+        }.sorted { $0.startMs < $1.startMs }
+        let rawCues = if words.isEmpty {
+            document.segments.compactMap {
+                cueSpan($0.text, startMs: $0.startMs, endMs: $0.endMs, durationMs: durationMs)
+            }.sorted { $0.startMs < $1.startMs }
+        } else {
+            groupWords(words, cuts: cuts, maxCharacters: maxCharacters, maxDurationMs: maxDurationMs, pauseBreakMs: pauseBreakMs)
         }
-
-        if nonEmptyWords.isEmpty {
-            return cuesFromSegments(document.segments, minDurationMs: minDurationMs)
-        }
-
-        var rawCues: [(startMs: Int64, endMs: Int64, text: String)] = []
-        var currentWords: [TimedWord] = []
-        var currentLength = 0
-
-        func flush() {
-            guard let first = currentWords.first, let last = currentWords.last else { return }
-            let joined = joinWords(currentWords)
-            if !joined.isEmpty {
-                rawCues.append((first.startMs, max(first.startMs + 1, last.endMs), joined))
-            }
-            currentWords.removeAll(keepingCapacity: true)
-            currentLength = 0
-        }
-
-        for word in nonEmptyWords {
-            let tokenLength = sanitizeCueText(word.text).count
-            if let first = currentWords.first, let prev = currentWords.last {
-                let pause = word.startMs - prev.endMs
-                let projectedDuration = word.endMs - first.startMs
-                let projectedLength = currentLength + 1 + tokenLength
-                let endedSentence = prev.text.trimmingCharacters(in: .whitespaces).last.map { ".?!".contains($0) } ?? false
-
-                if pause > pauseBreakMs || projectedDuration > maxDurationMs || projectedLength > maxCharacters || endedSentence {
-                    flush()
-                }
-            }
-            currentLength = currentWords.isEmpty ? tokenLength : currentLength + 1 + tokenLength
-            currentWords.append(word)
-        }
-        flush()
-
-        return normalizeCues(rawCues, minDurationMs: minDurationMs, maxEndMs: document.originalDurationMs)
+        return normalizeCues(rawCues, cuts: cuts, minDurationMs: minDurationMs, durationMs: durationMs)
     }
 
     public static func formatSRT(_ document: TranscriptDocument) -> String {
@@ -88,59 +78,79 @@ public enum SubtitleWriter {
         return String(format: "%02lld:%02lld:%02lld,%03lld", hours, minutes, seconds, millis)
     }
 
-    private static func cuesFromSegments(
-        _ segments: [TranscriptSegment],
-        minDurationMs: Int64
-    ) -> [SubtitleCue] {
-        let raw = segments.compactMap { segment -> (Int64, Int64, String)? in
-            let cleaned = sanitizeCueText(segment.text)
-            guard !cleaned.isEmpty else { return nil }
-            return (segment.startMs, max(segment.startMs + 1, segment.endMs), cleaned)
+    private struct CueSpan {
+        let startMs: Int64
+        var endMs: Int64
+        var text: String
+    }
+
+    private static func cueSpan(_ text: String, startMs: Int64, endMs: Int64, durationMs: Int64) -> CueSpan? {
+        let cleaned = cleanText(text).replacingOccurrences(of: "-->", with: "->")
+        guard !cleaned.isEmpty else { return nil }
+        let latestDisplayStartMs = durationMs - 1
+        return CueSpan(startMs: min(startMs, latestDisplayStartMs), endMs: endMs, text: cleaned)
+    }
+
+    private static func groupWords(
+        _ words: [CueSpan], cuts: [Int64], maxCharacters: Int, maxDurationMs: Int64, pauseBreakMs: Int64
+    ) -> [CueSpan] {
+        var groups: [CueSpan] = []
+        var cutIndex = 0
+        var current: CueSpan?
+        var currentLength = 0
+        for word in words {
+            let crossedCut = cutIndex < cuts.count && cuts[cutIndex] <= word.startMs
+            while cutIndex < cuts.count, cuts[cutIndex] <= word.startMs { cutIndex += 1 }
+            let wordLength = word.text.count
+            if var group = current {
+                let length = currentLength + 1 + wordLength
+                let endMs = max(group.endMs, word.endMs)
+                let endedSentence = group.text.last.map { ".?!".contains($0) } ?? false
+                let split = crossedCut || word.startMs - group.endMs > pauseBreakMs
+                    || endMs - group.startMs > maxDurationMs || length > maxCharacters || endedSentence
+                if !split || word.startMs == group.startMs {
+                    group.text += " " + word.text
+                    group.endMs = endMs
+                    current = group
+                    currentLength = length
+                    continue
+                }
+                groups.append(group)
+            }
+            current = word
+            currentLength = wordLength
         }
-        return normalizeCues(raw, minDurationMs: minDurationMs, maxEndMs: nil)
+        if let current { groups.append(current) }
+        return groups
     }
 
     private static func normalizeCues(
-        _ raw: [(startMs: Int64, endMs: Int64, text: String)],
-        minDurationMs: Int64,
-        maxEndMs: Int64?
+        _ raw: [CueSpan], cuts: [Int64], minDurationMs: Int64, durationMs: Int64
     ) -> [SubtitleCue] {
         var result: [SubtitleCue] = []
-        result.reserveCapacity(raw.count)
-
-        for i in raw.indices {
-            var start = max(0, raw[i].startMs)
-            if let prev = result.last, start < prev.endMs {
-                start = prev.endMs
+        var cutIndex = 0
+        var index = 0
+        while index < raw.count {
+            var span = raw[index]
+            index += 1
+            while index < raw.count, raw[index].startMs == span.startMs {
+                span.text += " " + raw[index].text
+                span.endMs = max(span.endMs, raw[index].endMs)
+                index += 1
             }
-
-            var end = max(start + 1, raw[i].endMs)
-            if end - start < minDurationMs {
-                var targetEnd = start + minDurationMs
-                if i + 1 < raw.count {
-                    targetEnd = min(targetEnd, max(end, raw[i + 1].startMs))
-                }
-                if let maxEndMs, maxEndMs > 0 {
-                    targetEnd = min(targetEnd, maxEndMs)
-                }
-                end = max(end, targetEnd)
-            }
-
-            result.append(SubtitleCue(index: result.count + 1, startMs: start, endMs: end, text: raw[i].text))
+            while cutIndex < cuts.count, cuts[cutIndex] <= span.startMs { cutIndex += 1 }
+            let nextCut = cutIndex < cuts.count ? cuts[cutIndex] : durationMs
+            let nextCue = index < raw.count ? raw[index].startMs : durationMs
+            let limit = min(nextCut, nextCue)
+            guard limit > span.startMs else { continue }
+            let minimumEnd = span.startMs + min(limit - span.startMs, max(1, minDurationMs))
+            let endMs = min(limit, max(span.endMs, minimumEnd))
+            result.append(SubtitleCue(index: result.count + 1, startMs: span.startMs, endMs: endMs, text: span.text))
         }
         return result
     }
 
-    private static func joinWords(_ words: [TimedWord]) -> String {
-        let joined = words.map(\.text).joined(separator: " ")
-        return sanitizeCueText(joined)
-    }
-
-    private static func sanitizeCueText(_ raw: String) -> String {
-        raw.replacingOccurrences(of: "-->", with: "->")
-            .replacingOccurrences(of: "\r\n", with: " ")
-            .replacingOccurrences(of: "\n", with: " ")
-            .split(whereSeparator: \.isWhitespace)
-            .joined(separator: " ")
+    static func cleanText(_ raw: String) -> String {
+        raw.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 }
