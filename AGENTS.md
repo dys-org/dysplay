@@ -17,5 +17,5 @@ For non-trivial code changes, before finishing:
 2. A different model reviews the diff and intent, not the author's conclusions:
    - Executor code: you review it.
    - Your own code: headless `pi -p --thinking medium` multi-angle review with another vendor's model (e.g. `openai/gpt-6.3-astra`).
-   - Milestones: both models follow the `multi-angle-code-review` skill.
+   - Milestones or high-risk changes (file safety/atomic swap, permissions, capture sync/encoding invariants): use `--thinking high`, and at milestones both models follow the `multi-angle-code-review` skill.
 3. Verify and fix only real bugs and security issues; commit and release when asked.
