@@ -1,0 +1,8 @@
+.DS_Store
+.build/
+.swiftpm/
+build/
+*.app/
+*.app
+HANDOFF.md
+NOTES.md
