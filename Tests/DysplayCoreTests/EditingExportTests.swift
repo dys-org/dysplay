@@ -126,6 +126,22 @@ struct EditingExportTests {
         }
     }
 
+    @Test func postSwapStoreFailureRollsBackAllFiles() async throws {
+        let fixture = try await Fixture()
+        defer { fixture.cleanup() }
+        let before = try fixture.snapshot()
+        let blockedStore = fixture.root.appendingPathComponent("blocked-store")
+        try Data("not-a-directory".utf8).write(to: blockedStore)
+        await #expect(throws: (any Error).self) {
+            _ = try await AtomicFileReplacer(store: AppSupportStore(baseDirectory: blockedStore)).export(
+                recording: fixture.record, edits: edits, text: text, disposition: .replaceOriginal
+            )
+        }
+        #expect(try fixture.snapshot() == before)
+        let names = try FileManager.default.contentsOfDirectory(atPath: fixture.record.outputPaths.directory.path)
+        #expect(Set(names) == Set(fixture.record.outputPaths.allURLs.map(\.lastPathComponent)))
+    }
+
     private struct Fixture {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let record: RecordingRecord
