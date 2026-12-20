@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import CoreMedia
 import DysplayCore
 import Foundation
@@ -7,6 +8,7 @@ import os
 
 enum RecordingPhase: Equatable {
     case idle
+    case countdown(remaining: Int)
     case preparing
     case recording(startedAt: Date)
     case finalizing
@@ -24,7 +26,9 @@ final class RecordingController {
     private static let microphoneDefaultsKey = "Dysplay.selectedMicrophoneID"
     private static let presetDefaultsKey = "Dysplay.selectedPreset"
     private static let resolutionDefaultsKey = "Dysplay.selectedResolution"
-    private static let levelHistoryCapacity = 32
+    private static let autoHideDefaultsKey = "Dysplay.autoHideWindowOnRecord"
+    private static let countdownDefaultsKey = "Dysplay.countdownSeconds"
+    private static let showBorderDefaultsKey = "Dysplay.showCaptureBorder"
 
     var selection: SidebarSelection? = .studio
     var recordings: [RecordingRecord] = []
@@ -41,6 +45,9 @@ final class RecordingController {
                 UserDefaults.standard.set(selectedMicrophoneID, forKey: Self.microphoneDefaultsKey)
             } else {
                 UserDefaults.standard.removeObject(forKey: Self.microphoneDefaultsKey)
+            }
+            if isPreRecordMonitoringActive && phase == .idle {
+                preRecordMicMonitor?.start(deviceID: selectedMicrophoneID)
             }
         }
     }
@@ -60,9 +67,25 @@ final class RecordingController {
             UserDefaults.standard.set(selectedPreset.rawValue, forKey: Self.presetDefaultsKey)
         }
     }
-    var selectedResolution: OutputResolution = .native {
+    var selectedResolution: OutputResolution = .p1080 {
         didSet {
             UserDefaults.standard.set(selectedResolution.rawValue, forKey: Self.resolutionDefaultsKey)
+        }
+    }
+    var autoHideWindowOnRecord: Bool = true {
+        didSet {
+            UserDefaults.standard.set(autoHideWindowOnRecord, forKey: Self.autoHideDefaultsKey)
+        }
+    }
+    var countdownSeconds: Int = 3 {
+        didSet {
+            UserDefaults.standard.set(countdownSeconds, forKey: Self.countdownDefaultsKey)
+        }
+    }
+    var showCaptureBorder: Bool = true {
+        didSet {
+            UserDefaults.standard.set(showCaptureBorder, forKey: Self.showBorderDefaultsKey)
+            syncCaptureBorderVisibility()
         }
     }
     var outputDirectory: URL {
@@ -74,16 +97,28 @@ final class RecordingController {
     var phase: RecordingPhase = .idle
     var elapsedSeconds: TimeInterval = 0
     var micLevel: Float = 0
-    var micLevelHistory: [Float] = Array(repeating: 0, count: levelHistoryCapacity)
+    var preRecordMicLevel: Float = 0
+    var isPreRecordMicLive = false
+    var activeMicrophoneMode: AVCaptureDevice.MicrophoneMode = AVCaptureDevice.activeMicrophoneMode
     var statusMessage: String?
     var errorMessage: String?
     var lastResult: CaptureResult?
+
+    weak var mainWindow: NSWindow?
 
     let store = AppSupportStore()
 
     private let picker = ScreenCapturePicker()
     private let webcamSource = WebcamSource()
     private var overlayPanel: WebcamOverlayPanel?
+    private var hudPanel: RecordingHUDPanel?
+    private var captureBorderPanel: CaptureBorderPanel?
+    private var countdownPanel: CountdownOverlayPanel?
+    private var preRecordMicMonitor: PreRecordMicMonitor?
+    private var isPreRecordMonitoringActive = false
+    private var didHideMainWindowForRecording = false
+    private var appActiveObserver: NSObjectProtocol?
+
     private let activeCompositor = OSAllocatedUnfairLock<FrameCompositor?>(initialState: nil)
     private let liveOverlayGeometry = OSAllocatedUnfairLock<OverlayGeometry>(initialState: .default)
     private var activeSession: CaptureSession?
@@ -97,7 +132,8 @@ final class RecordingController {
     private var activeExportTasks: [UUID: Task<RecordingRecord?, Never>] = [:]
 
     init() {
-        if let savedPath = UserDefaults.standard.string(forKey: Self.outputDirectoryDefaultsKey),
+        let defaults = UserDefaults.standard
+        if let savedPath = defaults.string(forKey: Self.outputDirectoryDefaultsKey),
            !savedPath.isEmpty {
             self.outputDirectory = URL(fileURLWithPath: savedPath, isDirectory: true)
         } else {
@@ -110,24 +146,48 @@ final class RecordingController {
         self.defaultMicrophoneName = Permissions.defaultMicrophoneName()
         self.availableCameras = Permissions.availableCameras()
         self.defaultCameraName = self.availableCameras.first?.name
-        self.preferredMicrophoneID = UserDefaults.standard.string(forKey: Self.microphoneDefaultsKey)
+        self.preferredMicrophoneID = defaults.string(forKey: Self.microphoneDefaultsKey)
         if let savedMic = self.preferredMicrophoneID,
            self.availableMicrophones.contains(where: { $0.id == savedMic }) {
             self.selectedMicrophoneID = savedMic
         }
-        if let rawPreset = UserDefaults.standard.string(forKey: Self.presetDefaultsKey),
+        if let rawPreset = defaults.string(forKey: Self.presetDefaultsKey),
            let savedPreset = QualityPreset(rawValue: rawPreset) {
             self.selectedPreset = savedPreset
         }
-        if let rawResolution = UserDefaults.standard.string(forKey: Self.resolutionDefaultsKey),
+        if let rawResolution = defaults.string(forKey: Self.resolutionDefaultsKey),
            let savedResolution = OutputResolution(rawValue: rawResolution) {
             self.selectedResolution = savedResolution
+        }
+        if defaults.object(forKey: Self.autoHideDefaultsKey) != nil {
+            self.autoHideWindowOnRecord = defaults.bool(forKey: Self.autoHideDefaultsKey)
+        }
+        if defaults.object(forKey: Self.countdownDefaultsKey) != nil {
+            let saved = defaults.integer(forKey: Self.countdownDefaultsKey)
+            self.countdownSeconds = [0, 3, 5].contains(saved) ? saved : 3
+        }
+        if defaults.object(forKey: Self.showBorderDefaultsKey) != nil {
+            self.showCaptureBorder = defaults.bool(forKey: Self.showBorderDefaultsKey)
+        }
+        self.appActiveObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.activeMicrophoneMode = AVCaptureDevice.activeMicrophoneMode
+            }
         }
         reloadRecordings()
     }
 
     var isRecording: Bool {
         if case .recording = phase { return true }
+        return false
+    }
+
+    var isCountingDown: Bool {
+        if case .countdown = phase { return true }
         return false
     }
 
@@ -154,6 +214,15 @@ final class RecordingController {
         return CGRect(x: 0, y: 0, width: 1440, height: 900)
     }
 
+    private var allOverlayWindowIDs: [CGWindowID] {
+        var ids: [CGWindowID] = []
+        if let panel = overlayPanel { ids.append(panel.overlayWindowID) }
+        if let hud = hudPanel { ids.append(hud.overlayWindowID) }
+        if let border = captureBorderPanel { ids.append(border.overlayWindowID) }
+        if let countdown = countdownPanel { ids.append(countdown.overlayWindowID) }
+        return ids
+    }
+
     func reloadRecordings() {
         do {
             recordings = try store.loadAllRecords()
@@ -175,6 +244,7 @@ final class RecordingController {
     func refreshDevices() {
         isSyncingDevices = true
         defer { isSyncingDevices = false }
+        activeMicrophoneMode = AVCaptureDevice.activeMicrophoneMode
         availableMicrophones = Permissions.availableMicrophones()
         defaultMicrophoneName = Permissions.defaultMicrophoneName()
         if let preferred = preferredMicrophoneID,
@@ -190,6 +260,49 @@ final class RecordingController {
            !availableCameras.contains(where: { $0.id == selectedCameraID }) {
             self.selectedCameraID = nil
         }
+    }
+
+    func startPreRecordMicMonitor() {
+        isPreRecordMonitoringActive = true
+        guard phase == .idle, AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
+            isPreRecordMicLive = false
+            return
+        }
+        if preRecordMicMonitor == nil {
+            preRecordMicMonitor = PreRecordMicMonitor(
+                onLevel: { [weak self] raw in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.phase == .idle else { return }
+                        let smoothed = raw > self.preRecordMicLevel
+                            ? (self.preRecordMicLevel * 0.35 + raw * 0.65)
+                            : (self.preRecordMicLevel * 0.72 + raw * 0.28)
+                        self.preRecordMicLevel = smoothed
+                    }
+                },
+                onRunningChanged: { [weak self] running in
+                    Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        self.isPreRecordMicLive = running && self.phase == .idle
+                    }
+                }
+            )
+        }
+        preRecordMicMonitor?.start(deviceID: selectedMicrophoneID)
+    }
+
+    func stopPreRecordMicMonitor() {
+        isPreRecordMonitoringActive = false
+        preRecordMicMonitor?.stop()
+        isPreRecordMicLive = false
+        preRecordMicLevel = 0
+    }
+
+    func openSystemMicrophoneModes() {
+        AVCaptureDevice.showSystemUserInterface(.microphoneModes)
+    }
+
+    func toggleCaptureBorder() {
+        showCaptureBorder.toggle()
     }
 
     func isExporting(recordID: UUID) -> Bool {
@@ -283,7 +396,8 @@ final class RecordingController {
 
     func pickCaptureTarget() {
         errorMessage = nil
-        let excludedIDs = overlayPanel.map { [$0.overlayWindowID] } ?? []
+        ensureOverlayPanelsCreated()
+        let excludedIDs = allOverlayWindowIDs
         Task {
             do {
                 let target = try await picker.pick(excludedWindowIDs: excludedIDs)
@@ -313,11 +427,24 @@ final class RecordingController {
         }
     }
 
+    func cancelCountdown() {
+        guard isCountingDown else { return }
+        startTask?.cancel()
+        startTask = nil
+        returnToIdle(error: nil, restoreWindow: didHideMainWindowForRecording)
+    }
+
     func startRecording() {
         guard canStart, let target = selectedTarget else { return }
         errorMessage = nil
-        statusMessage = "Preparing capture & local speech model…"
+        statusMessage = "Preparing capture…"
         phase = .preparing
+        preRecordMicMonitor?.stop()
+        isPreRecordMicLive = false
+        preRecordMicLevel = 0
+
+        let countdown = countdownSeconds
+        let shouldAutoHide = autoHideWindowOnRecord
 
         startTask = Task {
             defer { startTask = nil }
@@ -326,11 +453,37 @@ final class RecordingController {
             }
             let micGranted = await Permissions.requestMicrophoneAccess()
             guard micGranted else {
-                phase = .idle
-                statusMessage = nil
-                errorMessage = "Microphone permission is required to record narration."
+                returnToIdle(
+                    error: "Microphone permission is required to record narration.",
+                    restoreWindow: false
+                )
                 return
             }
+
+            if shouldAutoHide {
+                hideMainWindowForRecording()
+            }
+
+            if countdown > 0 {
+                if showCaptureBorder {
+                    showCaptureBorderOverlay(for: target)
+                }
+                showCountdownOverlay(for: target)
+                for tick in stride(from: countdown, through: 1, by: -1) {
+                    phase = .countdown(remaining: tick)
+                    do {
+                        try await Task.sleep(for: .seconds(1))
+                    } catch {
+                        returnToIdle(error: nil, restoreWindow: didHideMainWindowForRecording)
+                        return
+                    }
+                }
+                countdownPanel?.hide()
+            }
+
+            statusMessage = "Preparing capture & local speech model…"
+            phase = .preparing
+            showRecordingHUD(for: target)
 
             var frameProcessorFactory: (@Sendable (EncodedDimensions) throws -> (@Sendable (CVPixelBuffer, CMTime) -> CVPixelBuffer))?
             var recordedGeometry: OverlayGeometry?
@@ -340,9 +493,10 @@ final class RecordingController {
                     try await webcamSource.start(deviceID: selectedCameraID)
                     showOrUpdateOverlayPanel()
                 } catch {
-                    phase = .idle
-                    statusMessage = nil
-                    errorMessage = "Could not start camera: \(error.localizedDescription)"
+                    returnToIdle(
+                        error: "Could not start camera: \(error.localizedDescription)",
+                        restoreWindow: didHideMainWindowForRecording
+                    )
                     return
                 }
 
@@ -402,11 +556,14 @@ final class RecordingController {
                 resetMicMeter()
                 statusMessage = "Recording \(paths.videoURL.lastPathComponent)"
                 startElapsedTimer(since: startedAt)
+                showRecordingHUD(for: target)
+                syncCaptureBorderVisibility()
             } catch {
                 activeCompositor.withLock { $0 = nil }
-                phase = .idle
-                statusMessage = nil
-                errorMessage = error.localizedDescription
+                returnToIdle(
+                    error: error.localizedDescription,
+                    restoreWindow: didHideMainWindowForRecording
+                )
             }
         }
     }
@@ -418,6 +575,10 @@ final class RecordingController {
     }
 
     func stopRecordingAndWait() async {
+        if isCountingDown {
+            cancelCountdown()
+            return
+        }
         if let existingStop = stopTask {
             await existingStop.value
             return
@@ -427,11 +588,13 @@ final class RecordingController {
             phase = .finalizing
             statusMessage = "Finalizing video and transcript…"
             stopElapsedTimer()
+            captureBorderPanel?.hide()
 
             do {
                 let result = try await session.stop()
                 activeSession = nil
                 activeCompositor.withLock { $0 = nil }
+                hudPanel?.hide()
                 lastResult = result
                 phase = .idle
                 resetMicMeter()
@@ -442,13 +605,11 @@ final class RecordingController {
                 if let warning = result.transcriptionWarning {
                     errorMessage = "Transcription unavailable: \(warning)"
                 }
+                restoreMainWindow()
             } catch {
                 activeSession = nil
                 activeCompositor.withLock { $0 = nil }
-                phase = .idle
-                resetMicMeter()
-                statusMessage = nil
-                errorMessage = error.localizedDescription
+                returnToIdle(error: error.localizedDescription, restoreWindow: true)
             }
         }
         stopTask = task
@@ -457,6 +618,9 @@ final class RecordingController {
     }
 
     func shutdown() async {
+        if isCountingDown {
+            cancelCountdown()
+        }
         if let startTask {
             await startTask.value
         }
@@ -465,6 +629,10 @@ final class RecordingController {
         for exportTask in pendingExports {
             _ = await exportTask.value
         }
+        stopPreRecordMicMonitor()
+        countdownPanel?.hide()
+        hudPanel?.hide()
+        captureBorderPanel?.hide()
         hideOverlayPanel()
         await webcamSource.stop()
     }
@@ -506,6 +674,102 @@ final class RecordingController {
         }
     }
 
+    @discardableResult
+    func showMainWindow() -> Bool {
+        didHideMainWindowForRecording = false
+        NSApp.activate(ignoringOtherApps: true)
+        guard let mainWindow = mainAppWindow() else { return false }
+        mainWindow.makeKeyAndOrderFront(nil)
+        return true
+    }
+
+    private func hideMainWindowForRecording() {
+        guard let mainWindow = mainAppWindow() else { return }
+        didHideMainWindowForRecording = true
+        mainWindow.orderOut(nil)
+    }
+
+    private func restoreMainWindow() {
+        showMainWindow()
+    }
+
+    private func mainAppWindow() -> NSWindow? {
+        if let mainWindow {
+            return mainWindow
+        }
+        return NSApp.windows.first { window in
+            window.canBecomeMain && !(window is NSPanel) && window.identifier?.rawValue.contains("Settings") != true
+        }
+    }
+
+    private func returnToIdle(error: String?, restoreWindow: Bool) {
+        countdownPanel?.hide()
+        hudPanel?.hide()
+        captureBorderPanel?.hide()
+        phase = .idle
+        resetMicMeter()
+        statusMessage = nil
+        errorMessage = error
+        if restoreWindow {
+            restoreMainWindow()
+        }
+        if isPreRecordMonitoringActive {
+            startPreRecordMicMonitor()
+        }
+    }
+
+    private func ensureOverlayPanelsCreated() {
+        if hudPanel == nil {
+            hudPanel = RecordingHUDPanel(controller: self)
+        }
+        if captureBorderPanel == nil {
+            captureBorderPanel = CaptureBorderPanel()
+        }
+        if countdownPanel == nil {
+            countdownPanel = CountdownOverlayPanel(controller: self) { [weak self] in
+                self?.cancelCountdown()
+            }
+        }
+    }
+
+    private func showRecordingHUD(for target: SelectedCaptureTarget) {
+        if hudPanel == nil {
+            hudPanel = RecordingHUDPanel(controller: self)
+        }
+        hudPanel?.show(onTargetRect: target.contentRect)
+    }
+
+    private func showCountdownOverlay(for target: SelectedCaptureTarget) {
+        if countdownPanel == nil {
+            countdownPanel = CountdownOverlayPanel(controller: self) { [weak self] in
+                self?.cancelCountdown()
+            }
+        }
+        countdownPanel?.show(centeredOn: target.contentRect)
+    }
+
+    private func showCaptureBorderOverlay(for target: SelectedCaptureTarget) {
+        if captureBorderPanel == nil {
+            captureBorderPanel = CaptureBorderPanel()
+        }
+        captureBorderPanel?.show(
+            around: target.contentRect,
+            isDisplayTarget: target.targetKind == .display
+        )
+    }
+
+    private func syncCaptureBorderVisibility() {
+        guard isRecording || isCountingDown, let target = selectedTarget else {
+            captureBorderPanel?.hide()
+            return
+        }
+        if showCaptureBorder {
+            showCaptureBorderOverlay(for: target)
+        } else {
+            captureBorderPanel?.hide()
+        }
+    }
+
     private func showOrUpdateOverlayPanel() {
         var placement = overlayGeometry
         placement.isVisible = true
@@ -544,13 +808,10 @@ final class RecordingController {
         guard isRecording else { return }
         let smoothed = raw > micLevel ? (micLevel * 0.35 + raw * 0.65) : (micLevel * 0.72 + raw * 0.28)
         micLevel = smoothed
-        micLevelHistory.removeFirst()
-        micLevelHistory.append(smoothed)
     }
 
     private func resetMicMeter() {
         micLevel = 0
-        micLevelHistory = Array(repeating: 0, count: Self.levelHistoryCapacity)
     }
 
     private func startElapsedTimer(since startedAt: Date) {

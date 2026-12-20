@@ -40,65 +40,87 @@ struct EditorView: View {
             headerBar(session)
             Divider()
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
+            HStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 14) {
                     videoStage(session)
                     cleanupPanel(session)
-                    exportBar(session)
 
                     if let error = session.errorMessage {
                         StatusBannerView(message: error, isError: true)
                     } else if let status = session.statusMessage {
                         StatusBannerView(message: status, isError: false)
                     }
-
-                    transcriptSection(session)
                 }
-                .padding(24)
+                .padding(18)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+
+                if showTranscript {
+                    Divider()
+                    transcriptInspector(session)
+                        .frame(width: 280)
+                }
             }
+
+            Divider()
+            stickyExportFooter(session)
         }
     }
 
     private func headerBar(_ session: EditorSession) -> some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
+        HStack(spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(session.record.title)
                     .font(.headline)
                     .lineLimit(1)
 
-                HStack(spacing: 6) {
-                    Text("\(session.record.width)×\(session.record.height)")
-                    Text("·")
-                    Text(session.record.preset.displayName)
-                    if let size = session.videoFileSize {
-                        Text("·")
-                        Text(size)
-                    }
-                    if session.record.includesWebcam {
-                        Text("· Webcam")
-                    }
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                Text(headerSpecs(session))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
 
-            Spacer()
+            Spacer(minLength: 8)
+
+            Button("Finder") {
+                controller.revealInFinder(session.record)
+            }
+            .help("Reveal in Finder")
+
+            ShareFileButton(urls: [session.record.outputPaths.videoURL], label: "Share…")
 
             Button {
-                controller.revealInFinder(session.record)
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    showTranscript.toggle()
+                }
             } label: {
-                Label("Reveal in Finder", systemImage: "folder")
+                Label("Transcript", systemImage: "sidebar.right")
             }
+            .buttonStyle(.bordered)
+            .tint(showTranscript ? Color.accentColor : nil)
 
-            ShareFileButton(urls: [session.record.outputPaths.videoURL])
+            SettingsToolbarButton()
         }
         .padding(.horizontal, 20)
-        .padding(.vertical, 12)
+        .frame(height: 44)
+    }
+
+    private func headerSpecs(_ session: EditorSession) -> String {
+        var parts = [
+            "\(session.record.width)×\(session.record.height)",
+            session.record.preset == .compact ? "HEVC" : "H.264",
+        ]
+        if let size = session.videoFileSize {
+            parts.append(size)
+        }
+        if session.record.includesWebcam {
+            parts.append("Webcam")
+        }
+        return parts.joined(separator: " · ")
     }
 
     private func videoStage(_ session: EditorSession) -> some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(Color.black)
 
             if session.isLoading {
@@ -106,7 +128,7 @@ struct EditorView: View {
                     .controlSize(.large)
             } else if session.videoFileExists {
                 PlayerLayerView(player: session.player)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             } else {
                 VStack(spacing: 8) {
                     Image(systemName: "film")
@@ -118,20 +140,19 @@ struct EditorView: View {
                 }
             }
         }
-        .aspectRatio(16.0 / 9.0, contentMode: .fit)
-        .frame(maxHeight: 420)
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(minHeight: 220)
     }
 
     private func cleanupPanel(_ session: EditorSession) -> some View {
         let controlsDisabled = session.isLoading || session.isExporting || controller.isExporting(recordID: session.record.id)
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
                 Button {
                     session.togglePlayPause()
                 } label: {
                     Image(systemName: session.isPlaying ? "pause.fill" : "play.fill")
-                        .frame(width: 18, height: 18)
+                        .frame(width: 16, height: 16)
                 }
                 .buttonStyle(.bordered)
                 .keyboardShortcut(.space, modifiers: [])
@@ -146,7 +167,7 @@ struct EditorView: View {
                 Button {
                     toggleCutSelection(for: session)
                 } label: {
-                    Label(cutSelection == nil ? "Mark Section to Cut" : "Cancel Cut", systemImage: "scissors")
+                    Label(cutSelection == nil ? "Cut Section" : "Cancel Cut", systemImage: "scissors")
                 }
                 .disabled(!session.videoFileExists || controlsDisabled)
 
@@ -193,15 +214,16 @@ struct EditorView: View {
             .disabled(controlsDisabled)
 
             if let cut = cutSelection {
-                HStack(spacing: 12) {
+                HStack(spacing: 10) {
                     Image(systemName: "scissors")
                         .foregroundStyle(.red)
                     Text("Cut \(TimeFormatting.preciseMs(cut.lowerBound)) – \(TimeFormatting.preciseMs(cut.upperBound)) (\(TimeFormatting.preciseMs(cut.upperBound - cut.lowerBound)))")
-                        .font(.callout.monospacedDigit())
+                        .font(.caption.monospacedDigit())
                     Spacer()
                     Button("Cancel") {
                         cutSelection = nil
                     }
+                    .controlSize(.small)
                     .disabled(controlsDisabled)
                     Button("Remove Section", role: .destructive) {
                         session.commitRemoveSection(
@@ -213,38 +235,127 @@ struct EditorView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(.red)
+                    .controlSize(.small)
                     .disabled(controlsDisabled)
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
                 .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
         }
         .surfacePanel()
     }
 
-    private func exportBar(_ session: EditorSession) -> some View {
+    private func transcriptInspector(_ session: EditorSession) -> some View {
+        let cues = session.displayCues
+        let plainText = session.remappedPlainText
+        let activeSourceMs = session.currentSourceTimelineMs
+
+        return VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                Text("Transcript")
+                    .font(.subheadline.weight(.semibold))
+                if let count = session.remappedTranscript?.document.words.count, count > 0 {
+                    Text("\(count)")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("Copy") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(plainText, forType: .string)
+                }
+                .buttonStyle(.borderless)
+                .font(.caption)
+                .disabled(plainText.isEmpty)
+
+                if session.subtitlesFileExists {
+                    Button(".srt") {
+                        NSWorkspace.shared.activateFileViewerSelecting([session.record.outputPaths.subtitlesURL])
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.caption)
+                    .help("Reveal .srt in Finder")
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+
+            Divider()
+
+            if cues.isEmpty {
+                VStack(spacing: 6) {
+                    Image(systemName: "text.alignleft")
+                        .font(.title3)
+                        .foregroundStyle(.tertiary)
+                    Text("No transcript available")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView(.vertical) {
+                    LazyVStack(alignment: .leading, spacing: 6) {
+                        ForEach(cues) { cue in
+                            let isActive = !cue.isCut && activeSourceMs >= cue.startMs && activeSourceMs <= cue.endMs
+                            Button {
+                                session.seek(toSourceTimelineMs: cue.startMs)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(TimeFormatting.durationMs(cue.startMs))
+                                        .font(.caption2.weight(.semibold).monospacedDigit())
+                                        .foregroundStyle(cue.isCut ? Color.secondary : Color.accentColor)
+                                    Text(cue.text)
+                                        .font(.caption)
+                                        .foregroundStyle(cue.isCut ? Color.secondary : Color.primary)
+                                        .strikethrough(cue.isCut, color: .secondary)
+                                        .multilineTextAlignment(.leading)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 6)
+                                .background(
+                                    isActive
+                                        ? Color.accentColor.opacity(0.14)
+                                        : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                )
+                                .opacity(cue.isCut ? 0.45 : 1.0)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(10)
+                }
+            }
+        }
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.45))
+    }
+
+    private func stickyExportFooter(_ session: EditorSession) -> some View {
         let exportBusy = session.isExporting || controller.isExporting(recordID: session.record.id)
         let controlsDisabled = session.isLoading || exportBusy
+
         return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 if session.hasPendingEdits {
                     let removedMs = max(0, session.videoDurationMs - session.editedDurationMs)
                     Text("Unsaved edits · \(TimeFormatting.preciseMs(removedMs)) removed")
-                        .font(.callout.weight(.medium))
+                        .font(.caption.weight(.medium))
                 } else {
-                    Text("Ready to share · drag trim handles or mark a section to clean up")
-                        .font(.callout)
+                    Text("Ready to share · click any transcript cue to jump")
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                 }
 
-                Toggle("Compatibility re-encode (slower, avoids edit-list quirks)", isOn: Bindable(session).compatibilityReencode)
-                    .font(.caption)
+                Toggle("Compatibility re-encode", isOn: Bindable(session).compatibilityReencode)
+                    .font(.caption2)
                     .toggleStyle(.checkbox)
                     .disabled(controlsDisabled)
+                    .help("Re-encodes instead of lossless passthrough to avoid edit-list quirks in older players.")
             }
 
-            Spacer()
+            Spacer(minLength: 8)
 
             if exportBusy {
                 ProgressView()
@@ -278,58 +389,9 @@ struct EditorView: View {
             .buttonStyle(.borderedProminent)
             .disabled(!session.videoFileExists || !session.hasPendingEdits || controlsDisabled)
         }
-        .surfacePanel()
-    }
-
-    private func transcriptSection(_ session: EditorSession) -> some View {
-        DisclosureGroup(isExpanded: $showTranscript) {
-            VStack(alignment: .leading, spacing: 10) {
-                let text = session.remappedTranscript?.plainText ?? ""
-                if text.isEmpty {
-                    Text("No transcript available for this recording.")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .padding(.top, 6)
-                } else {
-                    Text(text)
-                        .font(.body)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.top, 6)
-
-                    HStack(spacing: 10) {
-                        Button("Copy Transcript") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(text, forType: .string)
-                        }
-                        .controlSize(.small)
-
-                        if session.subtitlesFileExists {
-                            Button("Reveal .srt") {
-                                NSWorkspace.shared.activateFileViewerSelecting([session.record.outputPaths.subtitlesURL])
-                            }
-                            .controlSize(.small)
-                        }
-                    }
-                }
-            }
-        } label: {
-            HStack(spacing: 8) {
-                Text("Transcript")
-                    .font(.subheadline.weight(.semibold))
-                if let count = session.remappedTranscript?.document.words.count, count > 0 {
-                    Text("\(count) words")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                if session.hasPendingEdits {
-                    Text("· live preview")
-                        .font(.caption)
-                        .foregroundStyle(Color.accentColor)
-                }
-            }
-        }
-        .surfacePanel()
+        .padding(.horizontal, 20)
+        .frame(height: 54)
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.65))
     }
 
     private func toggleCutSelection(for session: EditorSession) {

@@ -6,242 +6,319 @@ struct StudioView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ScrollView(.vertical) {
-                VStack(alignment: .leading, spacing: 18) {
-                    header
-
-                    VStack(alignment: .leading, spacing: 14) {
-                        captureSection
-                        cameraSection
-                        audioSection
-                        outputSection
-                    }
-
-                    if let error = controller.errorMessage {
-                        StatusBannerView(message: error, isError: true)
-                    }
-                }
-                .padding(.horizontal, 24)
-                .padding(.vertical, 20)
-                .frame(maxWidth: 680, alignment: .leading)
-                .frame(maxWidth: .infinity, alignment: .center)
-            }
-
+            detailToolbar
             Divider()
 
-            stickyActionFooter
+            VStack(alignment: .leading, spacing: 18) {
+                sourcePreviewCard
+                cameraAndVideoGroup
+                audioGroup
+
+                if let error = controller.errorMessage {
+                    StatusBannerView(message: error, isError: true)
+                }
+
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 20)
+            .padding(.bottom, 16)
+            .frame(maxWidth: 680, maxHeight: .infinity, alignment: .topLeading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+
+            Divider()
+            stickyFooter
         }
         .background(Color(nsColor: .windowBackgroundColor))
         .onAppear {
             controller.refreshDevices()
+            controller.startPreRecordMicMonitor()
+        }
+        .onDisappear {
+            controller.stopPreRecordMicMonitor()
         }
     }
 
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 3) {
+    private var detailToolbar: some View {
+        HStack {
             Text("New Recording")
-                .font(.title2.weight(.semibold))
-            Text("Capture your screen or a single window with automatic local transcription.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
+                .font(.headline)
+            Spacer()
+            SettingsToolbarButton()
         }
+        .padding(.horizontal, 20)
+        .frame(height: 44)
     }
 
-    private var stickyActionFooter: some View {
-        VStack(spacing: 10) {
-            if controller.isRecording || controller.phase == .finalizing {
-                HStack(spacing: 12) {
-                    HStack(spacing: 8) {
-                        Circle()
-                            .fill(.red)
-                            .frame(width: 9, height: 9)
-                        Text(controller.phase == .finalizing ? "Finalizing…" : TimeFormatting.clock(controller.elapsedSeconds))
-                            .font(.title3.weight(.semibold).monospacedDigit())
-                    }
+    private var sourcePreviewCard: some View {
+        HStack(spacing: 14) {
+            sourceSchematic
+                .frame(width: 86, height: 54)
 
-                    MicLevelMeterView(
-                        level: controller.micLevel,
-                        history: controller.micLevelHistory
+            VStack(alignment: .leading, spacing: 3) {
+                Text(controller.selectedTarget?.summary ?? "No screen or window selected")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(controller.selectedTarget == nil ? .secondary : .primary)
+                    .lineLimit(1)
+
+                Text(sourceSpecsLine)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 8)
+
+            Button(controller.selectedTarget == nil ? "Select Source…" : "Change Source…") {
+                controller.pickCaptureTarget()
+            }
+            .disabled(controller.isBusy)
+        }
+        .padding(14)
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 1)
+        )
+    }
+
+    private var sourceSchematic: some View {
+        ZStack(alignment: .bottomTrailing) {
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            Color.accentColor.opacity(controller.selectedTarget == nil ? 0.08 : 0.22),
+                            Color(nsColor: .windowBackgroundColor).opacity(0.9),
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
                     )
-
-                    Button(role: .destructive) {
-                        controller.stopRecording()
-                    } label: {
-                        Label("Stop Recording", systemImage: "stop.circle.fill")
-                            .frame(minWidth: 144)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.red)
-                    .controlSize(.large)
-                    .disabled(controller.phase == .finalizing)
-                    .keyboardShortcut(".", modifiers: .command)
-                }
-            } else {
-                HStack(spacing: 14) {
-                    HStack(spacing: 8) {
-                        Image(systemName: controller.selectedTarget == nil ? "circle.dashed" : "checkmark.circle.fill")
-                            .foregroundStyle(controller.selectedTarget == nil ? Color.secondary : Color.green)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(footerHeadline)
-                                .font(.callout.weight(.medium))
-                                .lineLimit(1)
-                            if let subtitle = footerSubtitle {
-                                Text(subtitle)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(Color(nsColor: .separatorColor).opacity(0.8), lineWidth: 1)
+                )
+                .overlay(alignment: .topLeading) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        if controller.selectedTarget?.targetKind == .display {
+                            Image(systemName: "display")
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundStyle(.secondary)
+                        } else {
+                            RoundedRectangle(cornerRadius: 1.5).fill(Color.primary.opacity(0.28)).frame(width: 30, height: 3)
+                            RoundedRectangle(cornerRadius: 1.5).fill(Color.primary.opacity(0.18)).frame(width: 54, height: 3)
+                            RoundedRectangle(cornerRadius: 1.5).fill(Color.primary.opacity(0.14)).frame(width: 44, height: 3)
+                            RoundedRectangle(cornerRadius: 1.5).fill(Color.primary.opacity(0.12)).frame(width: 36, height: 3)
                         }
                     }
-
-                    Spacer(minLength: 8)
-
-                    Button {
-                        controller.startRecording()
-                    } label: {
-                        Label(
-                            controller.phase == .preparing ? "Starting…" : "Start Recording",
-                            systemImage: "record.circle"
-                        )
-                        .frame(minWidth: 152)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-                    .disabled(!controller.canStart)
-                    .keyboardShortcut("r", modifiers: [.command, .shift])
+                    .padding(7)
                 }
+
+            if controller.isWebcamEnabled {
+                Circle()
+                    .fill(Color.accentColor)
+                    .frame(width: 14, height: 14)
+                    .overlay(Circle().strokeBorder(Color.white.opacity(0.9), lineWidth: 1.25))
+                    .padding(4)
             }
         }
-        .padding(.horizontal, 24)
-        .padding(.vertical, 14)
-        .frame(maxWidth: .infinity)
-        .background(Color(nsColor: .controlBackgroundColor).opacity(0.65))
     }
 
-    private var footerHeadline: String {
+    private var sourceSpecsLine: String {
+        let kind: String
         if let target = controller.selectedTarget {
-            return "Ready to record \(target.summary)"
+            kind = target.targetKind == .window ? "Window" : "Display"
+        } else {
+            kind = "Source"
         }
-        return "Select a screen or window to begin"
+        let dimsText = controller.resolvedOutputDimensions.map { "\($0.width)×\($0.height)" }
+            ?? controller.selectedResolution.displayName
+        let countdownText = controller.countdownSeconds > 0
+            ? "\(controller.countdownSeconds)s countdown"
+            : "instant start"
+        return "\(kind) · \(dimsText) · 30 fps · \(controller.selectedPreset.displayName) · \(countdownText)"
     }
 
-    private var footerSubtitle: String? {
-        if let dims = controller.resolvedOutputDimensions {
-            return "Output \(dims.width)×\(dims.height) · 30 fps · \(controller.selectedPreset.displayName)"
-        }
-        return controller.statusMessage
-    }
-
-    private var captureSection: some View {
-        settingsGroup("Capture") {
-            HStack(spacing: 12) {
-                Image(systemName: controller.selectedTarget?.targetKind == .window ? "macwindow" : "display")
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(controller.selectedTarget == nil ? .secondary : Color.accentColor)
-                    .frame(width: 24)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(controller.selectedTarget?.summary ?? "No screen or window selected")
-                        .font(.body.weight(controller.selectedTarget == nil ? .regular : .medium))
-                        .foregroundStyle(controller.selectedTarget == nil ? .secondary : .primary)
-                    Text(controller.selectedTarget == nil
-                         ? "Choose a display or single application window to record."
-                         : "30 fps constant frame rate · cursor visible")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-
+    private var cameraAndVideoGroup: some View {
+        let hasCamera = !controller.availableCameras.isEmpty
+        return SettingsGroupSection(title: "Camera & Video") {
+            HStack(spacing: 10) {
+                Text("Floating Circular Webcam")
+                    .font(.body)
                 Spacer(minLength: 8)
 
-                Button(controller.selectedTarget == nil ? "Select Source…" : "Change…") {
-                    controller.pickCaptureTarget()
-                }
-                .disabled(controller.isBusy)
-            }
-        }
-    }
-
-    private var cameraSection: some View {
-        let hasCamera = !controller.availableCameras.isEmpty
-        return settingsGroup("Camera Overlay") {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 12) {
-                    Toggle(isOn: Binding(
-                        get: { controller.isWebcamEnabled },
-                        set: { controller.setWebcamEnabled($0) }
+                if hasCamera {
+                    Picker("Camera", selection: Binding(
+                        get: { controller.selectedCameraID },
+                        set: { controller.selectCamera($0) }
                     )) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Floating circular webcam")
-                                .font(.body)
-                            Text(hasCamera
-                                 ? "Drag to reposition anywhere; hover edges to resize even while recording."
-                                 : "No camera detected. Connect a camera or enable Continuity Camera.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                        Text(defaultCameraLabel).tag(String?.none)
+                        ForEach(controller.availableCameras) { camera in
+                            Text(camera.name).tag(Optional(camera.id))
                         }
                     }
-                    .toggleStyle(.switch)
-                    .disabled(controller.isBusy || (!hasCamera && !controller.isWebcamEnabled))
+                    .labelsHidden()
+                    .frame(maxWidth: 210)
+                    .disabled(controller.isBusy)
 
-                    if !hasCamera {
-                        Button("Refresh") {
-                            controller.refreshDevices()
-                        }
-                        .controlSize(.small)
-                    }
-                }
-
-                if controller.isWebcamEnabled {
-                    Divider()
-                    HStack(spacing: 12) {
-                        Picker("Camera", selection: Binding(
-                            get: { controller.selectedCameraID },
-                            set: { controller.selectCamera($0) }
-                        )) {
-                            Text(defaultCameraLabel).tag(String?.none)
-                            ForEach(controller.availableCameras) { camera in
-                                Text(camera.name).tag(Optional(camera.id))
-                            }
-                        }
-                        .disabled(controller.isBusy)
-
-                        Spacer(minLength: 8)
-
-                        Button("Reset Bubble") {
+                    if controller.isWebcamEnabled {
+                        Button("Reset") {
                             controller.resetOverlayPosition()
                         }
                         .controlSize(.small)
+                        .help("Reset webcam bubble position")
                     }
+                } else {
+                    Text("No camera")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Button("Refresh") {
+                        controller.refreshDevices()
+                    }
+                    .controlSize(.small)
                 }
+
+                Toggle("", isOn: Binding(
+                    get: { controller.isWebcamEnabled },
+                    set: { controller.setWebcamEnabled($0) }
+                ))
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .disabled(controller.isBusy || (!hasCamera && !controller.isWebcamEnabled))
             }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+
+            Divider()
+
+            HStack(spacing: 12) {
+                Text("Output Resolution")
+                    .font(.body)
+                Spacer(minLength: 8)
+                Picker("Output Resolution", selection: $controller.selectedResolution) {
+                    Text("1080p").tag(OutputResolution.p1080)
+                    Text("Native").tag(OutputResolution.native)
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .frame(width: 160)
+                .disabled(controller.isBusy)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
         }
     }
 
-    private var audioSection: some View {
-        settingsGroup("Audio") {
-            VStack(alignment: .leading, spacing: 12) {
+    private var audioGroup: some View {
+        SettingsGroupSection(title: "Audio") {
+            HStack(spacing: 12) {
+                Text("Microphone")
+                    .font(.body)
+                Spacer(minLength: 8)
                 Picker("Microphone", selection: $controller.selectedMicrophoneID) {
                     Text(defaultMicLabel).tag(String?.none)
                     ForEach(controller.availableMicrophones) { mic in
                         Text(mic.name).tag(Optional(mic.id))
                     }
                 }
-                .disabled(controller.isBusy)
-
-                Divider()
-
-                Toggle(isOn: $controller.includesSystemAudio) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Include system audio")
-                        Text("Mixes app audio with your microphone into one 48 kHz AAC track.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .toggleStyle(.switch)
+                .labelsHidden()
+                .frame(maxWidth: 240)
                 .disabled(controller.isBusy)
             }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+
+            Divider()
+
+            HStack(spacing: 12) {
+                Text("Include System Audio")
+                    .font(.body)
+                Spacer(minLength: 8)
+                Toggle("", isOn: $controller.includesSystemAudio)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .disabled(controller.isBusy)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
         }
+    }
+
+    private var stickyFooter: some View {
+        HStack(spacing: 12) {
+            if controller.isRecording || controller.phase == .finalizing {
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(.red)
+                        .frame(width: 8, height: 8)
+                    Text(controller.phase == .finalizing ? "Finalizing…" : TimeFormatting.clock(controller.elapsedSeconds))
+                        .font(.callout.weight(.semibold).monospacedDigit())
+                }
+
+                CompactMicBarsView(level: controller.micLevel, barCount: 5)
+                    .frame(width: 26, height: 14)
+
+                Spacer()
+
+                Button(role: .destructive) {
+                    controller.stopRecording()
+                } label: {
+                    Label("Stop", systemImage: "stop.fill")
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.red)
+                .disabled(controller.phase == .finalizing)
+                .keyboardShortcut(".", modifiers: .command)
+            } else if case let .countdown(remaining) = controller.phase {
+                Text("Starting in \(remaining)…")
+                    .font(.callout.weight(.medium).monospacedDigit())
+                    .foregroundStyle(.secondary)
+
+                Spacer()
+
+                Button("Cancel") {
+                    controller.cancelCountdown()
+                }
+            } else {
+                HStack(spacing: 7) {
+                    Image(systemName: controller.preRecordMicLevel > 0.04 ? "mic.fill" : "mic")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(controller.isPreRecordMicLive ? .secondary : .tertiary)
+                    Text(controller.isPreRecordMicLive ? "Mic live" : "Mic ready")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    if controller.isPreRecordMicLive {
+                        CompactMicBarsView(level: controller.preRecordMicLevel, barCount: 5)
+                            .frame(width: 24, height: 12)
+                    }
+                }
+
+                Spacer()
+
+                Button {
+                    controller.startRecording()
+                } label: {
+                    Label(
+                        controller.phase == .preparing ? "Starting…" : "Record",
+                        systemImage: "record.circle.fill"
+                    )
+                    .font(.body.weight(.semibold))
+                    .frame(minWidth: 92)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.red)
+                .controlSize(.large)
+                .disabled(!controller.canStart)
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+                .help("Start Recording (⇧⌘R)")
+            }
+        }
+        .padding(.horizontal, 20)
+        .frame(height: 54)
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.65))
     }
 
     private var defaultCameraLabel: String {
@@ -256,91 +333,5 @@ struct StudioView: View {
             return "System Default (\(name))"
         }
         return "System Default"
-    }
-
-    private var outputSection: some View {
-        settingsGroup("Output") {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .center, spacing: 12) {
-                    Text("Resolution")
-                    Spacer(minLength: 8)
-                    Picker("Resolution", selection: $controller.selectedResolution) {
-                        ForEach(OutputResolution.allCases) { resolution in
-                            Text(resolution.displayName).tag(resolution)
-                        }
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.segmented)
-                    .frame(width: 240)
-                    .disabled(controller.isBusy)
-                }
-
-                Text(resolutionHint)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                Divider()
-
-                HStack(alignment: .center, spacing: 12) {
-                    Text("Quality")
-                    Spacer(minLength: 8)
-                    Picker("Quality", selection: $controller.selectedPreset) {
-                        ForEach(QualityPreset.allCases) { preset in
-                            Text(preset.displayName).tag(preset)
-                        }
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.segmented)
-                    .frame(width: 240)
-                    .disabled(controller.isBusy)
-                }
-
-                Text(controller.selectedPreset == .standard
-                     ? "H.264 (avc1) · broadest playback compatibility across browsers and chat apps."
-                     : "HEVC (hvc1) · smaller files for Dropbox and long demos on Apple Silicon.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                Divider()
-
-                HStack(spacing: 10) {
-                    Image(systemName: "folder")
-                        .foregroundStyle(.secondary)
-                    Text(controller.outputDirectory.path)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Spacer(minLength: 8)
-                    Button("Choose…") {
-                        controller.chooseOutputFolder()
-                    }
-                    .disabled(controller.isBusy)
-                }
-            }
-        }
-    }
-
-    private var resolutionHint: String {
-        if let dims = controller.resolvedOutputDimensions {
-            return controller.selectedResolution == .p1080
-                ? "Capped to 1080p · records at \(dims.width)×\(dims.height) for much smaller files."
-                : "Native source resolution · records at \(dims.width)×\(dims.height)."
-        }
-        return controller.selectedResolution == .p1080
-            ? "Caps output at 1920×1080 (aspect ratio preserved) to keep file sizes small."
-            : "Matches your captured display or window resolution."
-    }
-
-    private func settingsGroup<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.secondary)
-
-            content()
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .surfacePanel()
-        }
     }
 }

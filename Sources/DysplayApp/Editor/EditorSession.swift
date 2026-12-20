@@ -3,6 +3,14 @@ import DysplayCore
 import Foundation
 import Observation
 
+struct InspectorCue: Identifiable, Equatable {
+    let id: Int
+    let startMs: Int64
+    let endMs: Int64
+    let text: String
+    let isCut: Bool
+}
+
 @MainActor
 @Observable
 final class EditorSession {
@@ -18,7 +26,10 @@ final class EditorSession {
     var isExporting = false
     var compatibilityReencode = false
     var originalTranscript: TranscriptDocument?
+    private(set) var baselineCues: [SubtitleCue] = []
+    private(set) var displayCues: [InspectorCue] = []
     private(set) var remappedTranscript: RemappedTranscript?
+    private(set) var remappedPlainText: String = ""
     private(set) var transcriptLoadFailed = false
     private(set) var videoFileExists = false
     private(set) var subtitlesFileExists = false
@@ -65,9 +76,11 @@ final class EditorSession {
 
         do {
             originalTranscript = try store.loadOriginalTranscript(for: record.id)
+            baselineCues = []
             transcriptLoadFailed = false
         } catch {
             originalTranscript = nil
+            baselineCues = []
             transcriptLoadFailed = true
         }
 
@@ -221,9 +234,38 @@ final class EditorSession {
     }
 
     private func refreshRemappedTranscript() {
-        remappedTranscript = originalTranscript.map {
-            TranscriptRemapper.remap($0, through: effectiveOriginalEdits)
+        guard let originalTranscript else {
+            baselineCues = []
+            displayCues = []
+            remappedTranscript = nil
+            remappedPlainText = ""
+            return
         }
+        if baselineCues.isEmpty {
+            let baseline = TranscriptRemapper.remap(originalTranscript, through: record.editState)
+            baselineCues = baseline.cues
+        }
+        displayCues = baselineCues.map { cue in
+            let duration = max(1, cue.endMs - cue.startMs)
+            var keptMs: Int64 = 0
+            for range in currentVideoEdits.keptRanges {
+                let overlapStart = max(cue.startMs, range.startMs)
+                let overlapEnd = min(cue.endMs, range.endMs)
+                if overlapEnd > overlapStart {
+                    keptMs += overlapEnd - overlapStart
+                }
+            }
+            return InspectorCue(
+                id: cue.index,
+                startMs: cue.startMs,
+                endMs: cue.endMs,
+                text: cue.text,
+                isCut: keptMs * 2 < duration
+            )
+        }
+        let remapped = TranscriptRemapper.remap(originalTranscript, through: effectiveOriginalEdits)
+        remappedTranscript = remapped
+        remappedPlainText = remapped.plainText
     }
 
     private func schedulePreviewRebuild(preservingSourceMs previousSourceMs: Int64) {

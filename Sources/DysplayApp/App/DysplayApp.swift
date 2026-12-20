@@ -10,18 +10,29 @@ struct DysplayApp: App {
     var body: some Scene {
         WindowGroup("Dysplay", id: "main") {
             MainShellView(controller: controller)
-                .frame(minWidth: 880, minHeight: 600)
+                .frame(minWidth: 880, minHeight: 560)
                 .onAppear {
                     appDelegate.controller = controller
                 }
         }
-        .defaultSize(width: 1060, height: 720)
+        .defaultSize(width: 960, height: 600)
         .windowResizability(.contentMinSize)
+
+        Settings {
+            SettingsView(controller: controller)
+        }
 
         MenuBarExtra {
             MenuBarContentView(controller: controller)
         } label: {
-            if controller.isRecording {
+            if case let .countdown(remaining) = controller.phase {
+                HStack(spacing: 4) {
+                    Image(systemName: "record.circle")
+                        .foregroundStyle(.red)
+                    Text("\(remaining)")
+                        .monospacedDigit()
+                }
+            } else if controller.isRecording {
                 HStack(spacing: 4) {
                     Image(systemName: "record.circle.fill")
                         .symbolRenderingMode(.palette)
@@ -76,6 +87,29 @@ private struct MainShellView: View {
                 StudioView(controller: controller)
             }
         }
+        .background(MainWindowAccessor { window in
+            controller.mainWindow = window
+        })
+    }
+}
+
+private struct MainWindowAccessor: NSViewRepresentable {
+    let onWindow: (NSWindow) -> Void
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async {
+            if let window = view.window {
+                onWindow(window)
+            }
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        if let window = nsView.window {
+            onWindow(window)
+        }
     }
 }
 
@@ -84,7 +118,13 @@ private struct MenuBarContentView: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        if controller.isRecording {
+        if case let .countdown(remaining) = controller.phase {
+            Text("Starting in \(remaining)…")
+                .font(.caption.monospacedDigit())
+            Button("Cancel Countdown") {
+                controller.cancelCountdown()
+            }
+        } else if controller.isRecording {
             Text("Recording · \(TimeFormatting.clock(controller.elapsedSeconds))")
                 .font(.caption.monospacedDigit())
             Button("Stop Recording") {
@@ -106,10 +146,7 @@ private struct MenuBarContentView: View {
         Divider()
 
         Button("Show Dysplay") {
-            NSApp.activate(ignoringOtherApps: true)
-            if let window = NSApp.windows.first(where: { $0.canBecomeMain }) {
-                window.makeKeyAndOrderFront(nil)
-            } else {
+            if !controller.showMainWindow() {
                 openWindow(id: "main")
             }
         }

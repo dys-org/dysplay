@@ -32,6 +32,7 @@ final class WebcamOverlayPanel: NSPanel {
         isOpaque = false
         backgroundColor = .clear
         hasShadow = false
+        sharingType = .none
         isReleasedWhenClosed = false
         contentView = bubble
         bubble.onDrag = { [weak self] frame in
