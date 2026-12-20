@@ -54,13 +54,6 @@ final class PreRecordMicMonitor: NSObject, AVCaptureAudioDataOutputSampleBufferD
             session.addInput(input)
 
             let output = AVCaptureAudioDataOutput()
-            output.audioSettings = [
-                AVFormatIDKey: kAudioFormatLinearPCM,
-                AVLinearPCMBitDepthKey: 32,
-                AVLinearPCMIsFloatKey: true,
-                AVLinearPCMIsBigEndianKey: false,
-                AVLinearPCMIsNonInterleaved: false,
-            ]
             output.setSampleBufferDelegate(self, queue: self.queue)
             guard session.canAddOutput(output) else {
                 session.commitConfiguration()
@@ -96,36 +89,10 @@ final class PreRecordMicMonitor: NSObject, AVCaptureAudioDataOutputSampleBufferD
         didOutput sampleBuffer: CMSampleBuffer,
         from connection: AVCaptureConnection
     ) {
-        guard let blockBuffer = CMSampleBufferGetDataBuffer(sampleBuffer) else { return }
-        var lengthAtOffset = 0
-        var dataPointer: UnsafeMutablePointer<Int8>?
-        let status = CMBlockBufferGetDataPointer(
-            blockBuffer,
-            atOffset: 0,
-            lengthAtOffsetOut: &lengthAtOffset,
-            totalLengthOut: nil,
-            dataPointerOut: &dataPointer
-        )
-        guard status == kCMBlockBufferNoErr, let dataPointer, lengthAtOffset >= MemoryLayout<Float>.size else {
-            return
-        }
-
-        let sampleCount = lengthAtOffset / MemoryLayout<Float>.size
-        let floats = UnsafeRawPointer(dataPointer).bindMemory(to: Float.self, capacity: sampleCount)
-        var sumSquares: Float = 0
-        let strideStep = max(1, sampleCount / 512)
-        var counted = 0
-        var idx = 0
-        while idx < sampleCount {
-            let sample = floats[idx]
-            sumSquares += sample * sample
-            counted += 1
-            idx += strideStep
-        }
-        guard counted > 0 else { return }
-        let rms = sqrt(sumSquares / Float(counted))
-        let db = 20 * log10(max(rms, 1e-5))
-        let normalized = max(0, min(1, (db + 54) / 48))
+        let channels = connection.audioChannels
+        guard !channels.isEmpty else { return }
+        let peakDB = channels.map(\.averagePowerLevel).max() ?? -60
+        let normalized = max(0, min(1, (peakDB + 54) / 48))
         onLevel(normalized)
     }
 }

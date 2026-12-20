@@ -4,6 +4,8 @@ import SwiftUI
 struct RecordingsSidebarView: View {
     @Bindable var controller: RecordingController
     @State private var recordPendingDelete: RecordingRecord?
+    @State private var recordPendingRename: RecordingRecord?
+    @State private var renameDraft = ""
 
     var body: some View {
         List(selection: $controller.selection) {
@@ -35,6 +37,14 @@ struct RecordingsSidebarView: View {
                         recordingRow(record)
                             .tag(SidebarSelection.recording(record.id))
                             .contextMenu {
+                                Button("Rename…") {
+                                    renameDraft = record.title
+                                    recordPendingRename = record
+                                }
+                                .disabled(
+                                    controller.isExporting(recordID: record.id)
+                                        || controller.hasUnsavedEdits(recordID: record.id)
+                                )
                                 Button("Reveal in Finder") {
                                     controller.revealInFinder(record)
                                 }
@@ -73,6 +83,27 @@ struct RecordingsSidebarView: View {
             }
         } message: {
             Text("You can either move the exported files to the Trash or keep them in your output folder.")
+        }
+        .alert(
+            "Rename Recording",
+            isPresented: Binding(
+                get: { recordPendingRename != nil },
+                set: { if !$0 { recordPendingRename = nil } }
+            )
+        ) {
+            TextField("Recording name", text: $renameDraft)
+            Button("Cancel", role: .cancel) {
+                recordPendingRename = nil
+            }
+            Button("Rename") {
+                if let record = recordPendingRename {
+                    controller.renameRecording(record, to: renameDraft)
+                }
+                recordPendingRename = nil
+            }
+            .disabled(renameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        } message: {
+            Text("Renames the video and its .txt and .srt transcript files together.")
         }
     }
 

@@ -6,82 +6,60 @@ struct SettingsView: View {
     @Bindable var controller: RecordingController
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            SettingsGroupSection(title: "Recording Behavior") {
-                settingsRow(
-                    title: "Auto-hide window on record",
-                    subtitle: "Reopens straight into Editor when you stop"
-                ) {
-                    Toggle("", isOn: $controller.autoHideWindowOnRecord)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
+        Form {
+            Section("Recording Behavior") {
+                Toggle(isOn: $controller.autoHideWindowOnRecord) {
+                    Text("Auto-hide window on record")
+                    Text("Reopens straight into Editor when you stop")
                 }
 
-                Divider()
-
-                settingsRow(title: "Countdown") {
-                    Picker("Countdown", selection: $controller.countdownSeconds) {
-                        Text("Off").tag(0)
-                        Text("3s").tag(3)
-                        Text("5s").tag(5)
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.segmented)
-                    .frame(width: 150)
+                Picker("Countdown", selection: $controller.countdownSeconds) {
+                    Text("Off").tag(0)
+                    Text("3s").tag(3)
+                    Text("5s").tag(5)
                 }
+                .pickerStyle(.segmented)
 
-                Divider()
-
-                settingsRow(
-                    title: "Corner-bracket capture border",
-                    subtitle: "Subtle non-captured markers at target corners"
-                ) {
-                    Toggle("", isOn: $controller.showCaptureBorder)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
+                Toggle(isOn: $controller.showCaptureBorder) {
+                    Text("Corner-bracket capture border")
+                    Text("Subtle non-captured markers at target corners")
                 }
             }
 
-            SettingsGroupSection(title: "Output & Audio") {
-                settingsRow(title: "Quality Preset") {
-                    Picker("Quality Preset", selection: $controller.selectedPreset) {
-                        ForEach(QualityPreset.allCases) { preset in
-                            Text(preset.displayName).tag(preset)
-                        }
+            Section("Output & Audio") {
+                Picker("Quality Preset", selection: $controller.selectedPreset) {
+                    ForEach(QualityPreset.allCases) { preset in
+                        Text(preset.displayName).tag(preset)
                     }
-                    .labelsHidden()
-                    .frame(width: 175)
-                    .disabled(controller.isBusy)
                 }
+                .disabled(controller.isBusy)
 
-                Divider()
-
-                settingsRow(
-                    title: "Output Folder",
-                    subtitle: controller.outputDirectory.path
-                ) {
+                LabeledContent {
                     Button("Choose…") {
                         controller.chooseOutputFolder()
                     }
                     .disabled(controller.isBusy)
+                } label: {
+                    Text("Output Folder")
+                    Text(controller.outputDirectory.path)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
                 }
 
-                Divider()
-
-                settingsRow(
-                    title: "Voice Isolation",
-                    subtitle: "macOS Microphone Mode · Currently \(microphoneModeLabel)"
-                ) {
+                LabeledContent {
                     Button("Mic Mode…") {
                         controller.openSystemMicrophoneModes()
                     }
+                } label: {
+                    Text("Voice Isolation")
+                    Text("macOS Microphone Mode · Currently \(microphoneModeLabel)")
                 }
             }
         }
-        .padding(20)
-        .frame(width: 470)
+        .formStyle(.grouped)
+        .scrollDisabled(true)
+        .frame(width: 480)
+        .fixedSize(horizontal: false, vertical: true)
         .onAppear {
             controller.refreshDevices()
         }
@@ -98,29 +76,5 @@ struct SettingsView: View {
         @unknown default:
             "Standard"
         }
-    }
-
-    private func settingsRow<Control: View>(
-        title: String,
-        subtitle: String? = nil,
-        @ViewBuilder control: () -> Control
-    ) -> some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.body)
-                if let subtitle {
-                    Text(subtitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-            }
-            Spacer(minLength: 8)
-            control()
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
     }
 }

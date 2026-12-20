@@ -142,6 +142,57 @@ struct EditingExportTests {
         #expect(Set(names) == Set(fixture.record.outputPaths.allURLs.map(\.lastPathComponent)))
     }
 
+    @Test func renameProtectsCollisionsAndRollsBackOnStoreFailure() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let directory = root.appendingPathComponent("output")
+        let store = AppSupportStore(baseDirectory: root.appendingPathComponent("store"))
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+
+        let record = RecordingRecord(
+            title: "Demo", outputDirectoryPath: directory.path, baseFilename: "Demo", durationMs: 3_000,
+            width: 320, height: 180, preset: .standard, captureTarget: .display
+        )
+        try store.saveRecord(record)
+        try Data("video-bytes".utf8).write(to: record.outputPaths.videoURL)
+        try Data("transcript-bytes".utf8).write(to: record.outputPaths.transcriptTextURL)
+        try Data("srt-bytes".utf8).write(to: record.outputPaths.subtitlesURL)
+
+        let collidingURL = directory.appendingPathComponent("Existing.mp4")
+        try Data("other-video".utf8).write(to: collidingURL)
+
+        #expect(throws: AtomicFileReplacer.RenameError.nameAlreadyExists("Existing")) {
+            _ = try AtomicFileReplacer(store: store).rename(recording: record, to: "Existing")
+        }
+        #expect(try Data(contentsOf: collidingURL) == Data("other-video".utf8))
+        #expect(FileManager.default.fileExists(atPath: record.outputPaths.videoURL.path))
+
+        let blockedStore = root.appendingPathComponent("blocked-store")
+        try Data("not-a-directory".utf8).write(to: blockedStore)
+        #expect(throws: (any Error).self) {
+            _ = try AtomicFileReplacer(store: AppSupportStore(baseDirectory: blockedStore))
+                .rename(recording: record, to: "Renamed")
+        }
+        #expect(try Data(contentsOf: record.outputPaths.videoURL) == Data("video-bytes".utf8))
+        #expect(try Data(contentsOf: record.outputPaths.transcriptTextURL) == Data("transcript-bytes".utf8))
+        #expect(try Data(contentsOf: record.outputPaths.subtitlesURL) == Data("srt-bytes".utf8))
+        #expect(!FileManager.default.fileExists(atPath: directory.appendingPathComponent("Renamed.mp4").path))
+
+        let renamed = try AtomicFileReplacer(store: store).rename(recording: record, to: "Walkthrough")
+        #expect(renamed.title == "Walkthrough")
+        #expect(renamed.baseFilename == "Walkthrough")
+        #expect(try store.loadRecord(id: record.id).baseFilename == "Walkthrough")
+        #expect(try Data(contentsOf: renamed.outputPaths.videoURL) == Data("video-bytes".utf8))
+        #expect(try Data(contentsOf: renamed.outputPaths.transcriptTextURL) == Data("transcript-bytes".utf8))
+        #expect(try Data(contentsOf: renamed.outputPaths.subtitlesURL) == Data("srt-bytes".utf8))
+        #expect(!FileManager.default.fileExists(atPath: record.outputPaths.videoURL.path))
+
+        let recased = try AtomicFileReplacer(store: store).rename(recording: renamed, to: "walkthrough")
+        #expect(recased.title == "walkthrough")
+        #expect(recased.baseFilename == "walkthrough")
+        #expect(try Data(contentsOf: recased.outputPaths.videoURL) == Data("video-bytes".utf8))
+    }
+
     private struct Fixture {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let record: RecordingRecord

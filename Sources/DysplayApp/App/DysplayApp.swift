@@ -8,7 +8,7 @@ struct DysplayApp: App {
     @State private var controller = RecordingController()
 
     var body: some Scene {
-        WindowGroup("Dysplay", id: "main") {
+        Window("Dysplay", id: "main") {
             MainShellView(controller: controller)
                 .frame(minWidth: 880, minHeight: 560)
                 .onAppear {

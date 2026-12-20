@@ -129,6 +129,7 @@ final class RecordingController {
     private var webcamGeneration = 0
     private var isSyncingDevices = false
     private(set) var activeExportRecordIDs: Set<UUID> = []
+    private(set) var unsavedEditRecordIDs: Set<UUID> = []
     private var activeExportTasks: [UUID: Task<RecordingRecord?, Never>] = [:]
 
     init() {
@@ -297,6 +298,18 @@ final class RecordingController {
         preRecordMicLevel = 0
     }
 
+    func enablePreRecordMicMonitor() {
+        Task { @MainActor in
+            let granted = await Permissions.requestMicrophoneAccess()
+            if granted {
+                guard isPreRecordMonitoringActive, phase == .idle else { return }
+                startPreRecordMicMonitor()
+            } else {
+                errorMessage = "Microphone permission is required. Enable it in System Settings → Privacy & Security → Microphone."
+            }
+        }
+    }
+
     func openSystemMicrophoneModes() {
         AVCaptureDevice.showSystemUserInterface(.microphoneModes)
     }
@@ -307,6 +320,18 @@ final class RecordingController {
 
     func isExporting(recordID: UUID) -> Bool {
         activeExportRecordIDs.contains(recordID)
+    }
+
+    func hasUnsavedEdits(recordID: UUID) -> Bool {
+        unsavedEditRecordIDs.contains(recordID)
+    }
+
+    func setHasUnsavedEdits(_ hasEdits: Bool, for recordID: UUID) {
+        if hasEdits {
+            unsavedEditRecordIDs.insert(recordID)
+        } else {
+            unsavedEditRecordIDs.remove(recordID)
+        }
     }
 
     func runExport(
@@ -646,6 +671,24 @@ final class RecordingController {
         NSWorkspace.shared.activateFileViewerSelecting([record.outputPaths.videoURL])
     }
 
+    func renameRecording(_ record: RecordingRecord, to newTitle: String) {
+        guard !isExporting(recordID: record.id) else {
+            errorMessage = "Cannot rename a recording while it is exporting."
+            return
+        }
+        guard !hasUnsavedEdits(recordID: record.id) else {
+            errorMessage = "Save or reset unsaved edits before renaming."
+            return
+        }
+        do {
+            _ = try AtomicFileReplacer(store: store).rename(recording: record, to: newTitle)
+            errorMessage = nil
+            reloadRecordings()
+        } catch {
+            errorMessage = "Could not rename recording: \(error.localizedDescription)"
+        }
+    }
+
     func deleteRecording(_ record: RecordingRecord, trashFiles: Bool) {
         guard !isExporting(recordID: record.id) else {
             errorMessage = "Cannot delete a recording while it is exporting."
@@ -684,9 +727,14 @@ final class RecordingController {
     }
 
     private func hideMainWindowForRecording() {
-        guard let mainWindow = mainAppWindow() else { return }
+        let windowsToHide = NSApp.windows.filter { window in
+            window.isVisible && window.canBecomeMain && !(window is NSPanel)
+        }
+        guard !windowsToHide.isEmpty else { return }
         didHideMainWindowForRecording = true
-        mainWindow.orderOut(nil)
+        for window in windowsToHide {
+            window.orderOut(nil)
+        }
     }
 
     private func restoreMainWindow() {
@@ -733,25 +781,17 @@ final class RecordingController {
     }
 
     private func showRecordingHUD(for target: SelectedCaptureTarget) {
-        if hudPanel == nil {
-            hudPanel = RecordingHUDPanel(controller: self)
-        }
+        ensureOverlayPanelsCreated()
         hudPanel?.show(onTargetRect: target.contentRect)
     }
 
     private func showCountdownOverlay(for target: SelectedCaptureTarget) {
-        if countdownPanel == nil {
-            countdownPanel = CountdownOverlayPanel(controller: self) { [weak self] in
-                self?.cancelCountdown()
-            }
-        }
+        ensureOverlayPanelsCreated()
         countdownPanel?.show(centeredOn: target.contentRect)
     }
 
     private func showCaptureBorderOverlay(for target: SelectedCaptureTarget) {
-        if captureBorderPanel == nil {
-            captureBorderPanel = CaptureBorderPanel()
-        }
+        ensureOverlayPanelsCreated()
         captureBorderPanel?.show(
             around: target.contentRect,
             isDisplayTarget: target.targetKind == .display

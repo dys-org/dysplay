@@ -117,6 +117,6 @@ Reuse modes: **(a)** direct SwiftPM dependency, **(b)** vendor/adapt permissive 
 - **4K30 hardware recording & passthrough export (`ffprobe` verified on real captures):**
   - Video: `3840×2160` H.264 (`avc1`), `has_b_frames=0`, exact `30/1` CFR, `bt709` primaries + `bt709` matrix + `iec61966-2-1` (sRGB) transfer, ~2.4–2.64 Mb/s average bitrate (~18–20 MB/min at 4K30).
   - Audio: single 48 kHz stereo AAC-LC (`mp4a`) track at ~150–160 kb/s.
-  - Multi-cut passthrough export: preserves `avc1`, `has_b_frames=0`, exact edited duration, and 48 kHz AAC audio; `EditingExportTests` verifies both H.264 (`avc1`) and HEVC (`hvc1`) passthrough + compatibility re-encode, atomic replacement, and full rollback on failure (28/28 tests passing).
+  - Multi-cut passthrough export: preserves `avc1`, `has_b_frames=0`, exact edited duration, and 48 kHz AAC audio; `EditingExportTests` verifies both H.264 (`avc1`) and HEVC (`hvc1`) passthrough + compatibility re-encode, atomic replacement, and best-effort rollback on failure (29/29 tests passing).
 - **Default resolution:** `1080p` cap (`OutputResolution.p1080`) for compact everyday sharing, with `Native` one click away in Studio.
 - **Voice Isolation:** `SCStreamConfiguration` inherits per-app macOS Microphone Mode (`AVCaptureDevice.activeMicrophoneMode`), exposed via `AVCaptureDevice.showSystemUserInterface(.microphoneModes)` in Settings so users get Apple's neural Voice Isolation without breaking Bluetooth/USB routing.

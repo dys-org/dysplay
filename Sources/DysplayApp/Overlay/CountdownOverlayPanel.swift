@@ -3,7 +3,6 @@ import SwiftUI
 
 final class CountdownOverlayPanel: NSPanel {
     private var localKeyMonitor: Any?
-    private var globalKeyMonitor: Any?
     private let onCancel: @MainActor () -> Void
 
     var overlayWindowID: CGWindowID { CGWindowID(windowNumber) }
@@ -67,21 +66,12 @@ final class CountdownOverlayPanel: NSPanel {
             }
             return event
         }
-        globalKeyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            if event.keyCode == 53 {
-                Task { @MainActor in self?.onCancel() }
-            }
-        }
     }
 
     private func removeEscapeMonitors() {
         if let localKeyMonitor {
             NSEvent.removeMonitor(localKeyMonitor)
             self.localKeyMonitor = nil
-        }
-        if let globalKeyMonitor {
-            NSEvent.removeMonitor(globalKeyMonitor)
-            self.globalKeyMonitor = nil
         }
     }
 
@@ -125,7 +115,7 @@ private struct CountdownOverlayContentView: View {
                     .foregroundStyle(Color.white.opacity(0.82))
                     .lineLimit(1)
 
-                Button("Cancel (Esc)") {
+                Button("Cancel") {
                     onCancel()
                 }
                 .buttonStyle(.plain)

@@ -9,27 +9,46 @@ struct StudioView: View {
             detailToolbar
             Divider()
 
-            VStack(alignment: .leading, spacing: 18) {
-                sourcePreviewCard
-                cameraAndVideoGroup
-                audioGroup
-
-                if let error = controller.errorMessage {
-                    StatusBannerView(message: error, isError: true)
+            Form {
+                Section {
+                    sourcePreviewRow
                 }
 
-                Spacer(minLength: 0)
+                Section("Camera & Video") {
+                    cameraRows
+
+                    Picker("Output Resolution", selection: $controller.selectedResolution) {
+                        Text("1080p").tag(OutputResolution.p1080)
+                        Text("Native").tag(OutputResolution.native)
+                    }
+                    .pickerStyle(.segmented)
+                    .disabled(controller.isBusy)
+                }
+
+                Section("Audio") {
+                    Picker("Microphone", selection: $controller.selectedMicrophoneID) {
+                        Text(defaultMicLabel).tag(String?.none)
+                        ForEach(controller.availableMicrophones) { mic in
+                            Text(mic.name).tag(Optional(mic.id))
+                        }
+                    }
+                    .disabled(controller.isBusy)
+
+                    Toggle("Include System Audio", isOn: $controller.includesSystemAudio)
+                        .disabled(controller.isBusy)
+                }
+
+                if let error = controller.errorMessage {
+                    Section {
+                        StatusBannerView(message: error, isError: true)
+                    }
+                }
             }
-            .padding(.horizontal, 24)
-            .padding(.top, 20)
-            .padding(.bottom, 16)
-            .frame(maxWidth: 680, maxHeight: .infinity, alignment: .topLeading)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .formStyle(.grouped)
 
             Divider()
             stickyFooter
         }
-        .background(Color(nsColor: .windowBackgroundColor))
         .onAppear {
             controller.refreshDevices()
             controller.startPreRecordMicMonitor()
@@ -50,7 +69,7 @@ struct StudioView: View {
         .frame(height: 44)
     }
 
-    private var sourcePreviewCard: some View {
+    private var sourcePreviewRow: some View {
         HStack(spacing: 14) {
             sourceSchematic
                 .frame(width: 86, height: 54)
@@ -74,12 +93,55 @@ struct StudioView: View {
             }
             .disabled(controller.isBusy)
         }
-        .padding(14)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 1)
-        )
+        .padding(.vertical, 4)
+    }
+
+    @ViewBuilder
+    private var cameraRows: some View {
+        let hasCamera = !controller.availableCameras.isEmpty
+        Toggle(isOn: Binding(
+            get: { controller.isWebcamEnabled },
+            set: { controller.setWebcamEnabled($0) }
+        )) {
+            Text("Floating Circular Webcam")
+            if !hasCamera {
+                Text("No camera detected")
+            }
+        }
+        .disabled(controller.isBusy || (!hasCamera && !controller.isWebcamEnabled))
+
+        if hasCamera {
+            LabeledContent("Camera") {
+                HStack(spacing: 8) {
+                    Picker("Camera", selection: Binding(
+                        get: { controller.selectedCameraID },
+                        set: { controller.selectCamera($0) }
+                    )) {
+                        Text(defaultCameraLabel).tag(String?.none)
+                        ForEach(controller.availableCameras) { camera in
+                            Text(camera.name).tag(Optional(camera.id))
+                        }
+                    }
+                    .labelsHidden()
+                    .disabled(controller.isBusy)
+
+                    if controller.isWebcamEnabled {
+                        Button("Reset") {
+                            controller.resetOverlayPosition()
+                        }
+                        .controlSize(.small)
+                        .help("Reset webcam bubble position")
+                    }
+                }
+            }
+        } else {
+            LabeledContent("Camera") {
+                Button("Refresh") {
+                    controller.refreshDevices()
+                }
+                .controlSize(.small)
+            }
+        }
     }
 
     private var sourceSchematic: some View {
@@ -140,113 +202,6 @@ struct StudioView: View {
         return "\(kind) · \(dimsText) · 30 fps · \(controller.selectedPreset.displayName) · \(countdownText)"
     }
 
-    private var cameraAndVideoGroup: some View {
-        let hasCamera = !controller.availableCameras.isEmpty
-        return SettingsGroupSection(title: "Camera & Video") {
-            HStack(spacing: 10) {
-                Text("Floating Circular Webcam")
-                    .font(.body)
-                Spacer(minLength: 8)
-
-                if hasCamera {
-                    Picker("Camera", selection: Binding(
-                        get: { controller.selectedCameraID },
-                        set: { controller.selectCamera($0) }
-                    )) {
-                        Text(defaultCameraLabel).tag(String?.none)
-                        ForEach(controller.availableCameras) { camera in
-                            Text(camera.name).tag(Optional(camera.id))
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(maxWidth: 210)
-                    .disabled(controller.isBusy)
-
-                    if controller.isWebcamEnabled {
-                        Button("Reset") {
-                            controller.resetOverlayPosition()
-                        }
-                        .controlSize(.small)
-                        .help("Reset webcam bubble position")
-                    }
-                } else {
-                    Text("No camera")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Button("Refresh") {
-                        controller.refreshDevices()
-                    }
-                    .controlSize(.small)
-                }
-
-                Toggle("", isOn: Binding(
-                    get: { controller.isWebcamEnabled },
-                    set: { controller.setWebcamEnabled($0) }
-                ))
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .disabled(controller.isBusy || (!hasCamera && !controller.isWebcamEnabled))
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-
-            Divider()
-
-            HStack(spacing: 12) {
-                Text("Output Resolution")
-                    .font(.body)
-                Spacer(minLength: 8)
-                Picker("Output Resolution", selection: $controller.selectedResolution) {
-                    Text("1080p").tag(OutputResolution.p1080)
-                    Text("Native").tag(OutputResolution.native)
-                }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .frame(width: 160)
-                .disabled(controller.isBusy)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-        }
-    }
-
-    private var audioGroup: some View {
-        SettingsGroupSection(title: "Audio") {
-            HStack(spacing: 12) {
-                Text("Microphone")
-                    .font(.body)
-                Spacer(minLength: 8)
-                Picker("Microphone", selection: $controller.selectedMicrophoneID) {
-                    Text(defaultMicLabel).tag(String?.none)
-                    ForEach(controller.availableMicrophones) { mic in
-                        Text(mic.name).tag(Optional(mic.id))
-                    }
-                }
-                .labelsHidden()
-                .frame(maxWidth: 240)
-                .disabled(controller.isBusy)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-
-            Divider()
-
-            HStack(spacing: 12) {
-                Text("Include System Audio")
-                    .font(.body)
-                Spacer(minLength: 8)
-                Toggle("", isOn: $controller.includesSystemAudio)
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                    .disabled(controller.isBusy)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-        }
-    }
-
     private var stickyFooter: some View {
         HStack(spacing: 12) {
             if controller.isRecording || controller.phase == .finalizing {
@@ -283,17 +238,31 @@ struct StudioView: View {
                     controller.cancelCountdown()
                 }
             } else {
-                HStack(spacing: 7) {
-                    Image(systemName: controller.preRecordMicLevel > 0.04 ? "mic.fill" : "mic")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(controller.isPreRecordMicLive ? .secondary : .tertiary)
-                    Text(controller.isPreRecordMicLive ? "Mic live" : "Mic ready")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    if controller.isPreRecordMicLive {
+                if controller.isPreRecordMicLive {
+                    HStack(spacing: 7) {
+                        Image(systemName: controller.preRecordMicLevel > 0.04 ? "mic.fill" : "mic")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.secondary)
+                        Text("Mic live")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                         CompactMicBarsView(level: controller.preRecordMicLevel, barCount: 5)
                             .frame(width: 24, height: 12)
                     }
+                } else {
+                    Button {
+                        controller.enablePreRecordMicMonitor()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "mic")
+                                .font(.system(size: 12, weight: .medium))
+                            Text("Test mic")
+                                .font(.caption)
+                        }
+                        .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Enable live microphone level preview")
                 }
 
                 Spacer()
@@ -318,7 +287,7 @@ struct StudioView: View {
         }
         .padding(.horizontal, 20)
         .frame(height: 54)
-        .background(Color(nsColor: .controlBackgroundColor).opacity(0.65))
+        .background(.bar)
     }
 
     private var defaultCameraLabel: String {

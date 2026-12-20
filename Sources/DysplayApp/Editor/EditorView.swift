@@ -11,6 +11,8 @@ struct EditorView: View {
     @State private var session: EditorSession?
     @State private var cutSelection: ClosedRange<Int64>?
     @State private var showTranscript = true
+    @State private var isRenaming = false
+    @State private var renameDraft = ""
 
     var body: some View {
         Group {
@@ -29,8 +31,24 @@ struct EditorView: View {
             session = next
             await next.load()
         }
+        .onChange(of: session?.hasPendingEdits ?? false) { _, hasEdits in
+            controller.setHasUnsavedEdits(hasEdits, for: record.id)
+        }
         .onDisappear {
+            controller.setHasUnsavedEdits(false, for: record.id)
             session?.teardown()
+        }
+        .alert("Rename Recording", isPresented: $isRenaming) {
+            TextField("Recording name", text: $renameDraft)
+            Button("Cancel", role: .cancel) {}
+            Button("Rename") {
+                if let current = session?.record {
+                    controller.renameRecording(current, to: renameDraft)
+                }
+            }
+            .disabled(renameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        } message: {
+            Text("Renames the video and its .txt and .srt transcript files together.")
         }
     }
 
@@ -45,7 +63,7 @@ struct EditorView: View {
                     videoStage(session)
                     cleanupPanel(session)
 
-                    if let error = session.errorMessage {
+                    if let error = session.errorMessage ?? controller.errorMessage {
                         StatusBannerView(message: error, isError: true)
                     } else if let status = session.statusMessage {
                         StatusBannerView(message: status, isError: false)
@@ -72,6 +90,19 @@ struct EditorView: View {
                 Text(session.record.title)
                     .font(.headline)
                     .lineLimit(1)
+
+                Button {
+                    renameDraft = session.record.title
+                    isRenaming = true
+                } label: {
+                    Image(systemName: "pencil")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.borderless)
+                .disabled(session.isExporting || controller.isExporting(recordID: session.record.id) || session.hasPendingEdits)
+                .help(session.hasPendingEdits ? "Save or reset edits before renaming" : "Rename recording and transcript files")
+                .accessibilityLabel("Rename Recording")
 
                 Text(headerSpecs(session))
                     .font(.caption.monospacedDigit())

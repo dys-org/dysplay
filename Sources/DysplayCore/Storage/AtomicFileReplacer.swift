@@ -16,10 +16,104 @@ public struct AtomicFileReplacer: Sendable {
         case saveCopy(suffix: String = "Edited")
     }
 
+    public enum RenameError: Error, LocalizedError, Equatable, Sendable {
+        case emptyName
+        case missingSourceVideo
+        case nameAlreadyExists(String)
+        case rollbackIncomplete(underlying: String, unrecoveredPaths: [String])
+
+        public var errorDescription: String? {
+            switch self {
+            case .emptyName:
+                "Recording name cannot be empty."
+            case .missingSourceVideo:
+                "Original video file could not be found."
+            case let .nameAlreadyExists(name):
+                "A recording named \"\(name)\" already exists in this folder."
+            case let .rollbackIncomplete(underlying, unrecoveredPaths):
+                "Rename failed (\(underlying)) and could not restore: \(unrecoveredPaths.joined(separator: ", "))."
+            }
+        }
+    }
+
     private let store: AppSupportStore
 
     public init(store: AppSupportStore = AppSupportStore()) {
         self.store = store
+    }
+
+    public func rename(recording: RecordingRecord, to newTitle: String) throws -> RecordingRecord {
+        let trimmedTitle = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedTitle.isEmpty else {
+            throw RenameError.emptyName
+        }
+
+        let oldPaths = recording.outputPaths
+        let newBaseName = OutputPaths.sanitizedBaseName(trimmedTitle)
+        let newPaths = OutputPaths(directory: oldPaths.directory, baseName: newBaseName)
+        guard newBaseName != oldPaths.baseName || trimmedTitle != recording.title else {
+            return recording
+        }
+
+        let manager = FileManager.default
+        guard manager.fileExists(atPath: oldPaths.videoURL.path),
+              (try? oldPaths.videoURL.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else {
+            throw RenameError.missingSourceVideo
+        }
+
+        var pairsToMove: [(from: URL, to: URL)] = []
+        if newBaseName != oldPaths.baseName {
+            for (oldURL, newURL) in zip(oldPaths.allURLs, newPaths.allURLs) {
+                let sourceExists = manager.fileExists(atPath: oldURL.path)
+                let targetExists = manager.fileExists(atPath: newURL.path)
+                if targetExists {
+                    guard sourceExists, Self.sameFilesystemItem(oldURL, newURL) else {
+                        throw RenameError.nameAlreadyExists(newBaseName)
+                    }
+                }
+                if sourceExists {
+                    pairsToMove.append((from: oldURL, to: newURL))
+                }
+            }
+        }
+
+        var movedPairs: [(from: URL, to: URL)] = []
+        do {
+            for pair in pairsToMove {
+                try manager.moveItem(at: pair.from, to: pair.to)
+                movedPairs.append(pair)
+            }
+            var updated = recording
+            updated.title = trimmedTitle
+            updated.baseFilename = newBaseName
+            updated.updatedAt = Date()
+            try store.saveRecord(updated)
+            return updated
+        } catch {
+            var unrecovered: [String] = []
+            for pair in movedPairs.reversed() {
+                do {
+                    try manager.moveItem(at: pair.to, to: pair.from)
+                } catch {
+                    unrecovered.append(pair.to.lastPathComponent)
+                }
+            }
+            if !unrecovered.isEmpty {
+                throw RenameError.rollbackIncomplete(
+                    underlying: error.localizedDescription,
+                    unrecoveredPaths: unrecovered
+                )
+            }
+            throw error
+        }
+    }
+
+    private static func sameFilesystemItem(_ lhs: URL, _ rhs: URL) -> Bool {
+        guard let leftID = try? lhs.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier,
+              let rightID = try? rhs.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier else {
+            return false
+        }
+        return leftID.isEqual(rightID)
     }
 
     public func export(
