@@ -36,6 +36,9 @@ mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 
 cp "$EXECUTABLE" "$MACOS_DIR/DysplayApp"
 cp "$ROOT_DIR/App/Info.plist" "$CONTENTS_DIR/Info.plist"
+if [[ -f "$ROOT_DIR/App/AppIcon.icns" ]]; then
+    cp "$ROOT_DIR/App/AppIcon.icns" "$RESOURCES_DIR/AppIcon.icns"
+fi
 
 IDENTITY="${CODESIGN_IDENTITY:--}"
 codesign \
