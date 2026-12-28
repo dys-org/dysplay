@@ -9,10 +9,31 @@
   <meta property="og:description" content="A native, local-first macOS screen recorder with a floating webcam, live on-device transcription, and instant lossless trim. No accounts, no cloud, no Electron." />
   <meta property="og:type" content="website" />
   <link rel="icon" type="image/png" href="icon.png" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="preload" href="fonts/space-grotesk.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="fonts/jetbrains-mono.woff2" as="font" type="font/woff2" crossorigin />
   <style>
+    @font-face {
+      font-family: "Space Grotesk";
+      src: url("fonts/space-grotesk.woff2") format("woff2");
+      font-weight: 500 700;
+      font-style: normal;
+      font-display: block;
+    }
+    @font-face {
+      font-family: "IBM Plex Sans";
+      src: url("fonts/ibm-plex-sans.woff2") format("woff2");
+      font-weight: 400 600;
+      font-style: normal;
+      font-display: block;
+    }
+    @font-face {
+      font-family: "JetBrains Mono";
+      src: url("fonts/jetbrains-mono.woff2") format("woff2");
+      font-weight: 400 500;
+      font-style: normal;
+      font-display: block;
+    }
     :root {
       --bg: #0c0d0f;
       --surface: #141619;
