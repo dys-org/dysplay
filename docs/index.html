@@ -1,0 +1,550 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Dysplay: Screen &amp; webcam recording for Mac</title>
+  <meta name="description" content="A local-first macOS screen recorder with a floating webcam, live on-device transcription, and instant lossless trim. No accounts, no cloud, no Electron." />
+  <meta property="og:title" content="Dysplay: Screen &amp; webcam recording for Mac" />
+  <meta property="og:description" content="A local-first macOS screen recorder with a floating webcam, live on-device transcription, and instant lossless trim. No accounts, no cloud, no Electron." />
+  <meta property="og:type" content="website" />
+  <link rel="icon" type="image/png" href="icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #0c0d0f;
+      --surface: #141619;
+      --surface-2: #1b1e23;
+      --ink: #f3f4f6;
+      --muted: #9aa0aa;
+      --dim: #6f7682;
+      --border: rgba(255, 255, 255, 0.09);
+      --border-strong: rgba(255, 255, 255, 0.16);
+      --red: #e5392e;
+      --red-hover: #cf2f25;
+      --display: "Space Grotesk", -apple-system, BlinkMacSystemFont, sans-serif;
+      --body: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+      --mono: "JetBrains Mono", ui-monospace, monospace;
+    }
+    * { box-sizing: border-box; }
+    ::selection { background: rgba(229, 57, 46, 0.28); color: #fff; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--body);
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: inherit; }
+    .wrap {
+      max-width: 1060px;
+      margin: 0 auto;
+      padding: 0 28px;
+    }
+
+    header {
+      border-bottom: 1px solid var(--border);
+      background: rgba(12, 13, 15, 0.86);
+      backdrop-filter: blur(12px);
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+    .nav {
+      height: 64px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 11px;
+      text-decoration: none;
+    }
+    .brand img {
+      width: 30px;
+      height: 30px;
+      border-radius: 7px;
+      object-fit: cover;
+    }
+    .brand-name {
+      font-family: var(--display);
+      font-weight: 700;
+      font-size: 17px;
+      letter-spacing: -0.02em;
+    }
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+      font-size: 14px;
+      color: var(--muted);
+    }
+    .nav-links a {
+      text-decoration: none;
+      transition: color 140ms ease;
+    }
+    .nav-links a:hover { color: var(--ink); }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 11px 18px;
+      border-radius: 10px;
+      font-weight: 600;
+      font-size: 14.5px;
+      text-decoration: none;
+      border: 1px solid transparent;
+      cursor: pointer;
+      transition: background 140ms ease, border-color 140ms ease;
+    }
+    .btn:focus-visible { outline: 2px solid var(--red); outline-offset: 2px; }
+    .btn-primary {
+      background: var(--red);
+      color: #fff;
+    }
+    .btn-primary:hover { background: var(--red-hover); }
+
+    .hero {
+      padding: 76px 0 84px;
+      border-bottom: 1px solid var(--border);
+    }
+    .hero-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 0.96fr) minmax(0, 1.14fr);
+      gap: 52px;
+      align-items: center;
+    }
+    h1 {
+      font-family: var(--display);
+      font-weight: 700;
+      font-size: clamp(2.2rem, 3.4vw, 2.95rem);
+      line-height: 1.08;
+      letter-spacing: -0.03em;
+      margin: 0 0 20px;
+      text-wrap: balance;
+    }
+    .lead {
+      font-size: 16.5px;
+      color: var(--muted);
+      margin: 0 0 28px;
+      max-width: 44ch;
+    }
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+    .meta {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--dim);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .preview {
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 14px;
+      overflow: hidden;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+    }
+    .preview-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 14px;
+      background: var(--surface-2);
+      border-bottom: 1px solid var(--border);
+      gap: 12px;
+    }
+    .preview-spec {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+    .mode-switch {
+      display: inline-flex;
+      gap: 3px;
+      background: rgba(0, 0, 0, 0.38);
+      padding: 3px;
+      border-radius: 8px;
+    }
+    .mode-btn {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      font: 500 12px/1 var(--body);
+      padding: 6px 11px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: background 140ms ease, color 140ms ease;
+    }
+    .mode-btn:hover { color: var(--ink); }
+    .mode-btn.active {
+      background: #272b33;
+      color: var(--ink);
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+    }
+    .preview-screen {
+      min-height: 310px;
+      padding: 20px;
+      position: relative;
+      background: #0a0b0d;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    .view { display: none; flex: 1; }
+    .view.active { display: flex; flex-direction: column; justify-content: space-between; gap: 16px; }
+
+    .hud-pill {
+      align-self: center;
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: rgba(24, 26, 31, 0.94);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      font-family: var(--mono);
+      font-size: 11.5px;
+      color: var(--ink);
+      font-variant-numeric: tabular-nums;
+    }
+    .rec-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 999px;
+      background: var(--red);
+    }
+    .term-card {
+      background: #13151a;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 10px;
+      padding: 14px 16px;
+      max-width: 74%;
+      font-family: var(--mono);
+      font-size: 12px;
+      color: #cbd5e1;
+      line-height: 1.65;
+    }
+    .cam-orb {
+      position: absolute;
+      right: 20px;
+      bottom: 20px;
+      width: 94px;
+      height: 94px;
+      border-radius: 999px;
+      background: radial-gradient(circle at 36% 30%, #374151 0%, #151820 72%);
+      border: 2px solid rgba(255, 255, 255, 0.85);
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.5);
+      display: grid;
+      place-items: center;
+    }
+
+    .editor-split {
+      display: grid;
+      grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+      gap: 14px;
+      flex: 1;
+    }
+    .editor-video,
+    .editor-transcript {
+      background: #13151a;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 9px;
+      padding: 14px;
+    }
+    .editor-video {
+      min-height: 220px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .mini-timeline {
+      display: grid;
+      grid-template-columns: 36% 24% 40%;
+      gap: 4px;
+      height: 20px;
+    }
+    .mini-timeline span {
+      background: #2f3542;
+      border-radius: 4px;
+    }
+    .mini-timeline span.cut {
+      background: rgba(229, 57, 46, 0.28);
+      border: 1px dashed var(--red);
+    }
+    .editor-transcript {
+      font-size: 12px;
+      display: grid;
+      gap: 9px;
+      align-content: start;
+      color: #d1d5db;
+    }
+    .t-row { display: grid; grid-template-columns: 38px 1fr; gap: 6px; }
+    .t-ts { font-family: var(--mono); font-size: 11px; color: var(--red); font-variant-numeric: tabular-nums; }
+    .t-row.cut-txt { color: var(--dim); text-decoration: line-through; }
+    .t-row.cut-txt .t-ts { color: var(--dim); }
+
+    .section {
+      padding: 76px 0;
+      border-bottom: 1px solid var(--border);
+    }
+    .story-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 44px 64px;
+    }
+    .story-item h2 {
+      font-family: var(--display);
+      font-weight: 600;
+      font-size: 19px;
+      letter-spacing: -0.015em;
+      margin: 0 0 8px;
+      color: var(--ink);
+    }
+    .story-item p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 15px;
+    }
+
+    .install-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 0.72fr) minmax(0, 1.28fr);
+      gap: 48px;
+      align-items: start;
+    }
+    .install-grid h2 {
+      font-family: var(--display);
+      font-weight: 700;
+      font-size: clamp(1.75rem, 2.8vw, 2.25rem);
+      letter-spacing: -0.025em;
+      margin: 0 0 10px;
+    }
+    .install-note {
+      color: var(--muted);
+      font-size: 14.5px;
+      margin: 0;
+    }
+    .steps {
+      list-style: none;
+      padding: 0;
+      margin: 0;
+      display: grid;
+      gap: 15px;
+      font-size: 15.5px;
+    }
+    .steps li {
+      display: grid;
+      grid-template-columns: 26px 1fr;
+      gap: 10px;
+      align-items: baseline;
+    }
+    .step-n {
+      font-family: var(--mono);
+      font-size: 13px;
+      color: var(--red);
+      font-weight: 500;
+    }
+    .steps a {
+      text-decoration: underline;
+      text-underline-offset: 3px;
+      text-decoration-color: rgba(243, 244, 246, 0.35);
+    }
+    .steps a:hover {
+      text-decoration-color: var(--red);
+    }
+
+    footer {
+      padding: 36px 0 48px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 16px;
+      font-size: 13.5px;
+      color: var(--dim);
+    }
+    footer .links { display: flex; gap: 20px; }
+    footer a { text-decoration: none; }
+    footer a:hover { color: var(--ink); }
+
+    @media (max-width: 860px) {
+      .hero-grid, .story-grid, .install-grid {
+        grid-template-columns: 1fr;
+        gap: 32px;
+      }
+      .nav-links { display: none; }
+    }
+    @media (max-width: 540px) {
+      .editor-split {
+        grid-template-columns: 1fr;
+      }
+      .editor-video {
+        min-height: 120px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap nav">
+      <a class="brand" href="#">
+        <img src="icon.png" alt="Dysplay icon" />
+        <span class="brand-name">Dysplay</span>
+      </a>
+      <nav class="nav-links">
+        <a href="#features">Features</a>
+        <a href="#install">Install</a>
+        <a href="https://github.com/dys-org/dysplay">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="wrap hero-grid">
+        <div>
+          <h1>Screen &amp; webcam recording for Mac</h1>
+          <p class="lead">
+            A local-first macOS screen recorder with a floating webcam, live on-device transcription, and instant lossless trim. No accounts, no cloud, no Electron.
+          </p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="https://github.com/dys-org/dysplay/releases/latest">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M8 2.5v7.5m0 0L5 7m3 3 3-3M3 13h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              Download for macOS
+            </a>
+          </div>
+          <div class="meta">v0.1.0 · 2.7 MB · macOS 26+ (Apple Silicon) · MIT</div>
+        </div>
+
+        <div class="preview">
+          <div class="preview-bar">
+            <span class="preview-spec">1080p / 4K30 · 48 kHz AAC</span>
+            <div class="mode-switch" role="tablist">
+              <button class="mode-btn active" data-mode="capture" type="button">Capture</button>
+              <button class="mode-btn" data-mode="cleanup" type="button">Cleanup</button>
+            </div>
+          </div>
+          <div class="preview-screen">
+            <div class="view active" id="view-capture">
+              <div class="hud-pill">
+                <span class="rec-dot"></span>
+                <span>00:42</span>
+                <span style="opacity:.4">·</span>
+                <span>Mic live</span>
+              </div>
+              <div class="term-card">
+                <div style="color:#9ca3af;">~/Projects/demo</div>
+                <div>$ swift test</div>
+                <div style="color:#86efac;">✓ 29 tests passed in 0.84s</div>
+                <div style="color:#9ca3af;">Ready to record walkthrough…</div>
+              </div>
+              <div class="cam-orb" aria-label="Floating circular webcam overlay">
+                <svg width="38" height="38" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+                  <circle cx="20" cy="15" r="6.5" stroke="#e2e8f0" stroke-width="1.8"/>
+                  <path d="M9 32c1.8-5.5 6-8 11-8s9.2 2.5 11 8" stroke="#e2e8f0" stroke-width="1.8" stroke-linecap="round"/>
+                </svg>
+              </div>
+            </div>
+
+            <div class="view" id="view-cleanup">
+              <div class="editor-split">
+                <div class="editor-video">
+                  <div style="font-family:var(--mono); font-size:11px; color:var(--muted);">Passthrough export · 0 re-encode</div>
+                  <div class="mini-timeline">
+                    <span></span>
+                    <span class="cut"></span>
+                    <span></span>
+                  </div>
+                </div>
+                <div class="editor-transcript">
+                  <div style="font-size:11.5px; font-weight:600; color:var(--muted);">Synced transcript</div>
+                  <div class="t-row"><span class="t-ts">00:00</span><span>Here's the walkthrough running locally on Mac.</span></div>
+                  <div class="t-row cut-txt"><span class="t-ts">00:06</span><span>Hold on, let me mute Slack for a second…</span></div>
+                  <div class="t-row"><span class="t-ts">00:06</span><span>Hit Stop and your MP4, TXT, and SRT are ready.</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="features">
+      <div class="wrap story-grid">
+        <div class="story-item">
+          <h2>Built to stay out of your way</h2>
+          <p>No workspace accounts, upload queues, or monthly limits. Open Dysplay, record your walkthrough, and save the file straight to Dropbox or Finder.</p>
+        </div>
+        <div class="story-item">
+          <h2>Live transcription on Apple Silicon</h2>
+          <p>Powered by Apple's native SpeechAnalyzer. Your narration turns into a plain-text transcript and synced SRT subtitles in real time, completely offline.</p>
+        </div>
+        <div class="story-item">
+          <h2>Trim and cut without re-encoding</h2>
+          <p>Clip the beginning, end, or pauses in the middle right after recording. Dysplay exports losslessly, updates your transcript timestamps, and never overwrites your original until the new file validates.</p>
+        </div>
+        <div class="story-item">
+          <h2>Sharp text, sensible file sizes</h2>
+          <p>Record at native 4K (~18–20 MB/min) or crisp 1080p (~6–8 MB/min) with accurate colors and a single 48 kHz AAC audio track. Files stay small enough to share anywhere without re-compressing.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="install">
+      <div class="wrap install-grid">
+        <div>
+          <h2>Install it.</h2>
+          <p class="install-note">Requires macOS 26+ on Apple Silicon.</p>
+        </div>
+        <ol class="steps">
+          <li><span class="step-n">1.</span><span><a href="https://github.com/dys-org/dysplay/releases/latest"><strong>Download Dysplay</strong></a> and open the DMG.</span></li>
+          <li><span class="step-n">2.</span><span>Drag <strong>Dysplay</strong> into your Applications folder and open it.</span></li>
+          <li><span class="step-n">3.</span><span>Allow Screen Recording, Microphone, and Camera when macOS asks.</span></li>
+          <li><span class="step-n">4.</span><span>Pick a screen or window, place your webcam circle, and hit Record.</span></li>
+        </ol>
+      </div>
+    </section>
+  </main>
+
+  <footer class="wrap">
+    <span>Made by <a href="https://soards.dev">David Soards</a> · MIT License</span>
+    <div class="links">
+      <a href="https://github.com/dys-org/dysplay">GitHub</a>
+      <a href="https://github.com/dys-org/dysplay/releases">Releases</a>
+      <a href="https://github.com/dys-org/dysplay/issues">Report an issue</a>
+    </div>
+  </footer>
+
+  <script>
+    const buttons = document.querySelectorAll(".mode-btn");
+    const views = document.querySelectorAll(".view");
+    buttons.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        buttons.forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        views.forEach((v) => v.classList.remove("active"));
+        document.getElementById("view-" + btn.dataset.mode).classList.add("active");
+      });
+    });
+  </script>
+</body>
+</html>

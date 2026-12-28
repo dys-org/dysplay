@@ -18,12 +18,13 @@
 - **Lightweight cleanup editor** to trim edges, cut middle sections, and export losslessly (Replace Original via atomic swap, or Save Copy) with transcripts automatically remapped.
 - **Zero Electron, zero cloud** — built natively in Swift 6, SwiftUI, AppKit, ScreenCaptureKit, VideoToolbox, and Core Image.
 
-### Requirements
+### Download
 
-- **macOS 26+** on **Apple Silicon** (`arm64`)
-- Swift 6 Command Line Tools (no full Xcode install required)
+Grab the latest signed & notarized DMG from [GitHub Releases](https://github.com/dys-org/dysplay/releases/latest) (requires **macOS 26+** on **Apple Silicon**).
 
-### Build & Run
+### Build from Source
+
+Requires Swift 6 Command Line Tools (no full Xcode install required):
 
 ```bash
 ./scripts/bundle-app.sh
@@ -36,3 +37,7 @@ For a release build:
 ./scripts/bundle-app.sh --release
 open build/Dysplay.app
 ```
+
+### License
+
+[MIT](LICENSE)

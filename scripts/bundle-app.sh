@@ -41,11 +41,13 @@ if [[ -f "$ROOT_DIR/App/AppIcon.icns" ]]; then
 fi
 
 IDENTITY="${CODESIGN_IDENTITY:--}"
-codesign \
-    --force \
-    --sign "$IDENTITY" \
-    --entitlements "$ROOT_DIR/App/Dysplay.entitlements" \
-    --timestamp=none \
-    "$APP_DIR"
+CODESIGN_ARGS=(--force --sign "$IDENTITY" --entitlements "$ROOT_DIR/App/Dysplay.entitlements")
+if [[ "$IDENTITY" == "-" ]]; then
+    CODESIGN_ARGS+=(--timestamp=none)
+else
+    CODESIGN_ARGS+=(--options runtime --timestamp)
+fi
+
+codesign "${CODESIGN_ARGS[@]}" "$APP_DIR"
 
 echo "Bundled $APP_DIR ($CONFIGURATION)"
